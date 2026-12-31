@@ -646,7 +646,7 @@ index 000000000..8af157e72
 +
 +#endif  // MOZC_BASE_KOTORI_LIVE_H_
 diff --git a/src/base/mac/mac_util.mm b/src/base/mac/mac_util.mm
-index 6ca6fc4f9..4586186da 100644
+index 6ca6fc4f9..54806b8e8 100644
 --- a/src/base/mac/mac_util.mm
 +++ b/src/base/mac/mac_util.mm
 @@ -63,7 +63,7 @@ const unsigned char kPrelauncherPath[] =
@@ -658,7 +658,7 @@ index 6ca6fc4f9..4586186da 100644
  #else  // GOOGLE_JAPANESE_INPUT_BUILD, MOZC_BUILD
  #error Unknown branding
  #endif  // GOOGLE_JAPANESE_INPUT_BUILD, MOZC_BUILD
-@@ -166,7 +166,18 @@ std::string MacUtil::GetOSVersionString() {
+@@ -166,7 +166,25 @@ std::string MacUtil::GetOSVersionString() {
    return version;
  }
  
@@ -670,6 +670,13 @@ index 6ca6fc4f9..4586186da 100644
 +    NSBundle *bundle = [NSBundle mainBundle];
 +    if ([[bundle bundleIdentifier] isEqualToString:@"org.asteria.inputmethod.Japanese"]) {
 +      return GetResourcesDirectory();
++    }
++    // LaunchAgents start the converter inside the input method's Resources.
++    if ([[bundle bundleIdentifier] isEqualToString:@"org.asteria.inputmethod.Japanese.Converter"]) {
++      NSString *resources = [[bundle bundlePath] stringByDeletingLastPathComponent];
++      if ([[resources lastPathComponent] isEqualToString:@"Resources"]) {
++        return [resources fileSystemRepresentation];
++      }
 +    }
 +  }
 +#endif
@@ -36486,10 +36493,10 @@ index 115c7c46b..289f7b205 100644
  }
 diff --git a/src/gui/config_dialog/kotori_dashboard_test.cc b/src/gui/config_dialog/kotori_dashboard_test.cc
 new file mode 100644
-index 000000000..814eb1e30
+index 000000000..1882afc73
 --- /dev/null
 +++ b/src/gui/config_dialog/kotori_dashboard_test.cc
-@@ -0,0 +1,443 @@
+@@ -0,0 +1,462 @@
 +// Copyright 2026, Kotori IME contributors (BSD-3-Clause, same as Mozc)
 +#include <QApplication>
 +#include <QDir>
@@ -36651,6 +36658,25 @@ index 000000000..814eb1e30
 +  EXPECT_EQ(status->property("saveState").toString(), "saved");
 +  EXPECT_TRUE(status->text().contains(QString::fromUtf8("設定を適用しました")));
 +}
++#ifdef __APPLE__
++TEST_F(KotoriDashboardTest, ShowsDictionaryFallback) {
++  ASSERT_TRUE(FileUtil::SetContents(
++                  FileUtil::JoinPath(SystemUtil::GetUserProfileDirectory(),
++                                     "kotori_ai_status.txt"),
++                  "state=error\nmessage=zenz-v2.5-small-q8_0.gguf\n")
++                  .ok());
++  ConfigDialog dialog;
++  dialog.setAttribute(Qt::WA_DontShowOnScreen);
++  dialog.show();
++  QCoreApplication::processEvents();
++  Refresh();
++  auto* status = dialog.findChild<QLabel*>("kotoriSettingsAiStatus");
++  ASSERT_NE(status, nullptr);
++  EXPECT_TRUE(status->text().contains("zenz-v2.5-small-q8_0.gguf"));
++  EXPECT_TRUE(status->text().contains(QString::fromUtf8("AI なしの変換")));
++}
++#endif
++
 +TEST_F(KotoriDashboardTest, StartsOnDashboardWithStatusAndUsage) {
 +  // 回数と時間だけのファイル(サーバーが書く形)。今日の日付で、累計は今日より多い。
 +  const std::string usage =
