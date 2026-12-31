@@ -50,7 +50,7 @@ for f in $FILES; do
   mkdir -p "$(dirname "$f")"
   case "$f" in
     # バイナリはそのまま写す(改行を消すと壊れる)
-    *.bmp|*.ico|*.png|*.jpg|*.dll|*.exe) cp "$MZ/$f" "$f" ;;
+    *.bmp|*.ico|*.png|*.icns|*.tiff|*.jpg|*.dll|*.exe) cp "$MZ/$f" "$f" ;;
     *) tr -d '\r' < "$MZ/$f" > "$f" ;;
   esac
 done
