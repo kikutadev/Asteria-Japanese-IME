@@ -10,6 +10,12 @@ out="${1:-$here/models/genmai-310M}"
 REPO="subdiox/genmai-310M"
 REVISION="143e574c6a25f545770461cc42e3c48baa89bc75"
 
+# 元の履歴が取得できないため、Mac では配布元の復元版を使う。
+# 重み、設定、語彙の SHA-256 は元と同じ。README だけが異なる。
+if [[ "$OSTYPE" == darwin* ]]; then
+  REVISION="4faabbb5329b66eeb527a4f475e82847fddbf584"
+fi
+
 if command -v sha256sum >/dev/null 2>&1; then
   sha256() { sha256sum "$1" | cut -d' ' -f1; }
 else
@@ -19,6 +25,9 @@ fi
 mkdir -p "$out"
 while read -r expected name; do
   [ -z "$name" ] && continue
+  if [[ "$OSTYPE" == darwin* && "$name" == README.md ]]; then
+    expected="f76712ebbb1cfd1726ccff131771f3285e85ca71411d688b0ed83016b2cfd55f"
+  fi
   dest="$out/$name"
   if [ -f "$dest" ] && [ "$(sha256 "$dest")" = "$expected" ]; then
     continue

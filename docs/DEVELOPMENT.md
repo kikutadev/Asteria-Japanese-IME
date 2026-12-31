@@ -31,7 +31,7 @@ cd src && python build_tools/update_deps.py && python build_tools/build_qt.py --
 モデルは `src/data/asteria/` に置く(zenz-v2.5-small・medium、TinySwallow-1.5B。作り方は
 `training/zenz/`・`training/llm/`、またはインストール先からコピー)。
 
-通常変換の追加連語もビルド前に生成する。`python -X utf8 training/collocations/stage.py --baseline <Mozc>/src/data/dictionary_oss/collocation.txt --out <新規出力先>`を実行し、出力直下の`fast_collocations.txt`、`fast_collocations.json`、`NOTICE-fast-collocations.txt`を`<Mozc>/src/data/asteria/`へ置く。固定区間の取得とSHA検査、出典は[連語の手順](../training/collocations/README.md)。MSIの確認へ`--require-collocations`を加える。生のコーパス/辞書をGitへ追加しない。
+通常変換の追加連語もビルド前に生成する。`python -X utf8 training/collocations/stage.py --baseline <Mozc>/src/data/dictionary_oss/collocation.txt --out <新規出力先>`を実行し、出力直下の`fast_collocations.txt`、`fast_collocations.json`、`NOTICE-fast-collocations.txt`を`<Mozc>/src/data/kotori/`へ置く。固定区間の取得とSHA検査、出典は[連語の手順](../training/collocations/README.md)。MSIの確認へ`--require-collocations`を加える。生のコーパス/辞書をGitへ追加しない。
 
 ### 1.3 ビルドと確かめ方
 
@@ -76,6 +76,58 @@ macOS(Apple Silicon)でも変換器は作れる。Bazelisk(`brew install bazelis
 | 予測 | `python mozc/eval_predict.py <converter_main> --data eval/sets/asteria-predict.json --warm 1` |
 | 性能表 | `python mozc/tools/perf_table.py`(`docs/PERFORMANCE.md`) |
 | 設定画面の画像 | `mozc/tools/sandbox_upgrade_test.ps1 -New <本体の MSI> -Out <結果のフォルダ>` が、使い捨ての Windows の中で 5 ページを撮る。入っている版の画面だけなら `python mozc/tools/capture_window.py "C:/Program Files (x86)/Asteria/mozc_tool.exe" --mode=config_dialog out.png`(新しい版の画面を使っている PC で開くと、動いている変換サーバーが起動し直される) |
+
+#### Apple Silicon でモデル入りの Asteria.app を作る
+
+上の変換器だけの手順と異なり、アプリには Qt 6.9.1 が要る。パッチ適用済みの Mozc で
+Qt を用意し、1.2 の連語を `src/data/kotori` に置く。以下は本体リポジトリのルートで実行する。
+Python 3.12 の仮想環境で llama.cpp の変換用依存と huggingface_hub を入れる。
+確認した版は torch 2.11.0、transformers 4.57.6、numpy 2.2.6、huggingface_hub 0.36.2、
+Homebrew の llama.cpp 0.7.0 (`llama-quantize`)。
+
+```bash
+set -e
+src="$(cd ../mozc-asteria/src && pwd)"
+data="$src/data/kotori"
+mkdir -p target/kotori
+bash training/zenz/fetch.sh small
+python training/zenz/convert.py training/zenz/models/zenz-v2.5-small target/kotori/zenz-v2.5-small-q8_0.gguf --outtype q8_0
+bash training/genmai/fetch.sh target/genmai-310M
+python training/genmai/convert.py target/genmai-310M target/kotori/genmai-310M-q8_0.gguf --outtype q8_0
+bash training/llm/make.sh "$(command -v llama-quantize)"
+python training/lexicon/stage_package.py --out "$data"
+python mozc/tools/stage_ut_lexicon.py --mozc-src "$src" --out "$data"
+cargo build --release --locked -p asteria-engine-ffi -p asteria-dictc
+(cd "$src" && bazelisk build //mac:mozc_macos //converter:converter_main //server:mozc_server --config release_build --define=asteria_short_lexicon=false --define=asteria_name_lexicon=true --jobs=4)
+bash mozc/tools/stage_macos.sh "$src" "$src"/bazel-out/*/bin/mac/mozc_macos.zip target/macos
+python mozc/tools/test_macos_data.py target/macos/Asteria.app "$src"
+```
+
+複数のビルドがある場合は今回の `mozc_macos.zip` を一つ指定する。出力先に既存の
+Asteria.app があれば別のディレクトリを指定する。短文語彙は固有名詞との重複を除くために取得し、
+この構成では辞書に加えない。固有名詞と連語は Mozc のビルド時に組み込み、固有名詞は
+Rust のシステム辞書にも加える。genmai は配布元が履歴を復元したため、Mac では同じ
+重み・設定・語彙の SHA-256 を持つ復元版を取得する。TinySwallow は F16 を経由して量子化する。
+
+配置時に GGUF 3 本と辞書を `mozc/tools/macos-data.sha256` と照合し、アドホック署名を検証する。
+変換サーバーは自身の AsteriaConverter.app がある親の `Contents/Resources` から
+GGUF、`asteria_system.dict`、`libasteria_engine.dylib` を読む。評価時の上書きは
+`KOTORI_MODEL_DIR`、`KOTORI_RUNTIME_DIR`、`ASTERIA_ENGINE_DICT`、`ASTERIA_ENGINE_DLL`。
+学習・文脈・設定・AI の状態は `~/Library/Application Support/Asteria` に保存する。
+
+テストはアプリの複製で変換サーバーを同じ構成の converter_main に差し替え、専用プロファイルで
+AI 採点とモデル削除後の辞書変換を確認する。入力ソースの登録や常駐サーバーの変更は行わない。
+zenz のトークナイザと対数確率を比較する Rust テストには `just zenz` の F16 を使う。
+
+設定画面のモデル欠損表示は Mozc の `src` で次のように確認できる。Qt のテスト実行ファイルには
+アプリと同じフレームワークと画面を出さずに動かすプラグインの場所を渡す。
+
+```bash
+bazelisk test //gui/config_dialog:kotori_dashboard_test --config release_build --define=asteria_short_lexicon=false --define=asteria_name_lexicon=true --jobs=4 \
+  --linkopt="-F$PWD/third_party/qt/lib" --linkopt="-Wl,-rpath,$PWD/third_party/qt/lib,-framework,QtWidgets,-framework,QtGui,-framework,QtCore" \
+  --test_env="QT_QPA_PLATFORM_PLUGIN_PATH=$PWD/third_party/qt/plugins/platforms" \
+  --test_filter='KotoriDashboardTest.ShowsDictionaryFallback:KotoriAiStatusTextTest.*'
+```
 
 ### 1.4 パッチを作り直して PR にする
 

@@ -230,6 +230,18 @@ impl Model {
 
     /// GGUF のメタデータの文字列値(6.4 の `asteria.*` など)。
     pub fn meta(&self, key: &str) -> Option<String> {
+        let value = self.raw_meta(key);
+        // macOS でも既存の変換器が書いた kotori.* を読めるようにする。
+        #[cfg(target_os = "macos")]
+        if value.is_none() {
+            if let Some(name) = key.strip_prefix("asteria.") {
+                return self.raw_meta(&format!("kotori.{name}"));
+            }
+        }
+        value
+    }
+
+    fn raw_meta(&self, key: &str) -> Option<String> {
         let key = CString::new(key).ok()?;
         let mut buf = vec![0u8; 256];
         loop {
