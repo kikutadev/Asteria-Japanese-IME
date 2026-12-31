@@ -49,6 +49,12 @@ Git Bash では Bazel のターゲットの前に `MSYS_NO_PATHCONV=1` を付け
 単漢字の一覧にない字(JIS 第 3 水準など)は `python -X utf8 mozc/tools/gen_single_kanji_extra.py --mozc-src ~/mz/src` が作る。パッチを当てた後に 1 回
 実行する。ないとビルドが止まる。
 
+macOS(Apple Silicon)でも変換器は作れる。Bazelisk(`brew install bazelisk`)を用意し、
+`update_deps.py` は `--noqt --nondk` でよい。連語(`fast_collocations.txt` 等、上記)は
+ビルド前に置く必要がある。短文の語彙を置いていない間は `--define=asteria_short_lexicon=false`
+を付ける。`cd ~/mz/src && bazelisk build //converter:converter_main --config release_build --define=asteria_short_lexicon=false`
+で arm64 の `converter_main` ができる(llama.cpp は CPU 版。Metal は未対応)。
+
 `mozc/tools/setup_mozc_tree.ps1` は、この 2 つを `-AsteriaRef` の版の道具で作って置く。木を作った後で足す語の一覧(`word_additions.tsv`・
 `name_additions.tsv`)を変えたら、`stage_ut_lexicon.py` で作り直す。MSI にだけ要る `asteria_engine.dll`・`asteria_system.dict`・`asteria_updater.exe` は
 置かない。ワークフロー(`mozc-windows.yml`)の「AI の選び直しのエンジンと辞書を作る」と同じコマンドで作り、`data/kotori/` に置く。
