@@ -53,7 +53,11 @@ macOS(Apple Silicon)でも変換器は作れる。Bazelisk(`brew install bazelis
 `update_deps.py` は `--noqt --nondk` でよい。連語(`fast_collocations.txt` 等、上記)は
 ビルド前に置く必要がある。短文の語彙を置いていない間は `--define=asteria_short_lexicon=false`
 を付ける。`cd ~/mz/src && bazelisk build //converter:converter_main --config release_build --define=asteria_short_lexicon=false`
-で arm64 の `converter_main` ができる(llama.cpp は CPU 版。Metal は未対応)。
+で arm64 の `converter_main` ができる。Apple Silicon では llama.cpp の CPU、Metal、Accelerate を
+静的リンクする。シェーダーは実行ファイルに含まれ、初回のコンパイルには時間がかかる。
+`KOTORI_MODEL_DIR` にモデルのあるディレクトリを指定する。CPU と比較する場合は
+`KOTORI_LM_DEVICE=cpu` を付けて別プロセスで起動する。Rust の選び直しも試す場合は
+`ASTERIA_ENGINE_DLL` に libasteria_engine.dylib、`ASTERIA_ENGINE_DICT` に system.dict の絶対パスを指定する。
 
 `mozc/tools/setup_mozc_tree.ps1` は、この 2 つを `-AsteriaRef` の版の道具で作って置く。木を作った後で足す語の一覧(`word_additions.tsv`・
 `name_additions.tsv`)を変えたら、`stage_ut_lexicon.py` で作り直す。MSI にだけ要る `asteria_engine.dll`・`asteria_system.dict`・`asteria_updater.exe` は

@@ -824,10 +824,14 @@ index 7e42aeade..5f682dab2 100644
  
  #elif defined(__APPLE__)
 diff --git a/src/bazel/BUILD.bazel b/src/bazel/BUILD.bazel
-index 6832ad9ef..8cc7eb42a 100644
+index 6832ad9ef..84eb23067 100644
 --- a/src/bazel/BUILD.bazel
 +++ b/src/bazel/BUILD.bazel
-@@ -31,6 +31,8 @@ load("//bazel:stubs.bzl", "bzl_library")
+@@ -28,9 +28,12 @@
+ # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ 
+ load("//bazel:stubs.bzl", "bzl_library")
++load("@rules_python//python:defs.bzl", "py_binary")
  
  package(default_visibility = ["//:__subpackages__"])
  
@@ -836,19 +840,31 @@ index 6832ad9ef..8cc7eb42a 100644
  bzl_library(
      name = "qt_bzl",
      srcs = ["qt.bzl"],
+@@ -63,3 +66,9 @@ bzl_library(
+         "@bazel_skylib//lib:dicts",
+     ],
+ )
++
++py_binary(
++    name = "embed_ggml_metal",
++    srcs = ["embed_ggml_metal.py"],
++    visibility = ["@llama_cpp//:__pkg__"],
++)
 diff --git a/src/bazel/BUILD.llama_cpp.bazel b/src/bazel/BUILD.llama_cpp.bazel
 new file mode 100644
-index 000000000..ffcf243f8
+index 000000000..6b068545f
 --- /dev/null
 +++ b/src/bazel/BUILD.llama_cpp.bazel
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,217 @@
 +# llama.cpp(MIT)。Kotori の LM リランク用(docs/adr/0013、0016)。
 +#
 +# Windows: ヘッダーを使い、実行時にインストール先のDLLを読み込む。
 +#          ggml-baseだけ確保失敗の修正付きで再構築し、他は公式ビルド(GPUはVulkan)。
-+# それ以外(Linux / macOS での評価): CPU 版を静的にリンクする。x86-64 は AVX2、arm64 は NEON。
++# それ以外(Linux / macOS での評価): 静的リンク。Apple Silicon は Metal と Accelerate も使う。x86-64 は AVX2、arm64 は NEON。
 +load("@bazel_skylib//rules:write_file.bzl", "write_file")
 +load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
++
++load("@rules_cc//cc:objc_library.bzl", "objc_library")
 +
 +package(default_visibility = ["//visibility:public"])
 +
@@ -889,6 +905,47 @@ index 000000000..ffcf243f8
 +        "ggml/include",
 +        "include",
 +    ],
++)
++
++_APPLE_SILICON = ["@platforms//os:macos", "@platforms//cpu:arm64"]
++
++config_setting(
++    name = "apple_silicon",
++    constraint_values = _APPLE_SILICON,
++)
++
++genrule(
++    name = "metal_kernels",
++    srcs = [
++        "ggml/src/ggml-common.h",
++        "ggml/src/ggml-metal/ggml-metal-impl.h",
++    ] + glob(["ggml/src/ggml-metal/kernels/*.h", "ggml/src/ggml-metal/kernels/*.metal"]),
++    outs = ["ggml-metal-embed.s"],
++    cmd = "$(execpath @//bazel:embed_ggml_metal) $@ $(SRCS)",
++    target_compatible_with = _APPLE_SILICON,
++    tools = ["@//bazel:embed_ggml_metal"],
++)
++
++objc_library(
++    name = "ggml_metal",
++    srcs = [":metal_kernels"] + glob([
++        "ggml/src/ggml-metal/*.cpp",
++        "ggml/src/ggml-blas/*.cpp",
++    ]),
++    non_arc_srcs = glob(["ggml/src/ggml-metal/*.m"]),
++    hdrs = glob(["ggml/src/*.h", "ggml/src/ggml-metal/*.h"]),
++    copts = [
++        "-w",
++        "-DGGML_METAL_EMBED_LIBRARY",
++        "-DGGML_BLAS_USE_ACCELERATE",
++        "-DACCELERATE_NEW_LAPACK",
++        "-DACCELERATE_LAPACK_ILP64",
++        "-DGGML_SCHED_MAX_COPIES=4",
++    ],
++    includes = ["ggml/src"],
++    sdk_frameworks = ["Accelerate", "Foundation", "Metal", "MetalKit"],
++    target_compatible_with = _APPLE_SILICON,
++    deps = [":headers"],
 +)
 +
 +cc_library(
@@ -945,11 +1002,18 @@ index 000000000..ffcf243f8
 +        "-lm",
 +        "-ldl",
 +    ],
++    local_defines = select({
++        ":apple_silicon": ["GGML_USE_METAL", "GGML_USE_BLAS"],
++        "//conditions:default": [],
++    }),
 +    textual_hdrs = glob(
 +        ["ggml/src/**/*.inc"],
 +        allow_empty = True,
 +    ),
-+    deps = [":headers"],
++    deps = [":headers"] + select({
++        ":apple_silicon": [":ggml_metal"],
++        "//conditions:default": [],
++    }),
 +)
 +
 +# Kotori: 公式DLLと同じ固定ソースからbaseだけ再構築する。
@@ -1048,6 +1112,46 @@ index 000000000..7c130f1bc
 +)
 +
 +exports_files(["LICENSE.txt"])
+diff --git a/src/bazel/embed_ggml_metal.py b/src/bazel/embed_ggml_metal.py
+new file mode 100644
+index 000000000..915454c50
+--- /dev/null
++++ b/src/bazel/embed_ggml_metal.py
+@@ -0,0 +1,34 @@
++"""Embed b11259 kernels as Mach-O symbols, as in ggml-metal/CMakeLists.txt."""
++
++import json
++from pathlib import Path
++import sys
++
++
++def expand(kernel, files):
++    shared = ["dequantize.h", "quantize.h", "fa_common.metal", "fa_vec_common.metal"]
++    headers = ["common.h"] + [h for h in shared if f'#include "{h}"' in kernel]
++    source = "".join(files[h] for h in headers) + kernel
++    skip = {"#pragma once", *(f'#include "{h}"' for h in headers)}
++    source = "".join(line for line in source.splitlines(True) if line.strip() not in skip)
++    return source.replace("__embed_ggml-common.h__\n", files["ggml-common.h"]).replace(
++        '#include "ggml-metal-impl.h"\n', files["ggml-metal-impl.h"]
++    )
++
++
++def main(output, *inputs):
++    files = {p.name: p.read_text(encoding="utf-8") for p in map(Path, inputs)}
++    with open(output, "w", encoding="utf-8") as asm:
++        print(".section __DATA,__ggml_metallib", file=asm)
++        for name, kernel in sorted(files.items()):
++            if not name.endswith(".metal") or name.endswith("_common.metal"):
++                continue
++            symbol = "_ggml_metallib_" + Path(name).stem.replace("-", "_")
++            print(f".globl {symbol}_start\n{symbol}_start:", file=asm)
++            for line in expand(kernel, files).splitlines(True):
++                print(".ascii", json.dumps(line, ensure_ascii=False), file=asm)
++            print(f".globl {symbol}_end\n{symbol}_end:", file=asm)
++
++
++if __name__ == "__main__":
++    main(*sys.argv[1:])
 diff --git a/src/bazel/llama_oom.patch b/src/bazel/llama_oom.patch
 new file mode 100644
 index 000000000..4e542dcbd
@@ -46370,10 +46474,10 @@ index 000000000..0a226f8c4
 +#endif /* ASTERIA_ENGINE_H_ */
 diff --git a/src/rewriter/asteria_engine_client.cc b/src/rewriter/asteria_engine_client.cc
 new file mode 100644
-index 000000000..08599237e
+index 000000000..17ed3782d
 --- /dev/null
 +++ b/src/rewriter/asteria_engine_client.cc
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,346 @@
 +// Copyright 2026, Kotori IME contributors
 +// All rights reserved.
 +//
@@ -46394,6 +46498,7 @@ index 000000000..08599237e
 +
 +#include "rewriter/asteria_engine_client.h"
 +
++#include <condition_variable>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <mutex>
@@ -46464,6 +46569,11 @@ index 000000000..08599237e
 +}
 +
 +std::mutex g_mu;
++#if defined(__APPLE__) && defined(__aarch64__)
++int g_users = 0;
++int g_closing = 0;
++std::condition_variable g_closed;
++#endif
 +AsteriaEngineClient* g_clients[2] = {nullptr, nullptr};
 +bool g_tried[2] = {false, false};
 +int g_idle_unload = 0;  // SetIdleUnload の秒数
@@ -46568,6 +46678,28 @@ index 000000000..08599237e
 +  return client;
 +}
 +
++#if defined(__APPLE__) && defined(__aarch64__)
++void AsteriaEngineClient::RetainUser() {
++  std::lock_guard<std::mutex> lock(g_mu);
++  ++g_users;
++}
++
++void AsteriaEngineClient::ReleaseUser() {
++  std::unique_lock<std::mutex> lock(g_mu);
++  if (--g_users != 0) return;
++  // Rust の close は推論スレッドの終了まで待つ。未解放のモデルがあるまま
++  // ggml が Metal の residency set を破棄すると、終了時に abort する。
++  for (auto& client : g_clients) {
++    if (client == nullptr) continue;
++    client->api_->close(static_cast<AsteriaEngine*>(client->engine_));
++    delete client;
++    client = nullptr;
++  }
++  g_tried[0] = g_tried[1] = false;
++  g_closed.wait(lock, [] { return g_closing == 0; });
++}
++#endif
++
 +void AsteriaEngineClient::Close(int gpu) {
 +  const int slot = gpu > 0 ? 1 : 0;
 +  AsteriaEngineClient* client = nullptr;
@@ -46576,6 +46708,9 @@ index 000000000..08599237e
 +    client = g_clients[slot];
 +    g_clients[slot] = nullptr;
 +    g_tried[slot] = false;
++#if defined(__APPLE__) && defined(__aarch64__)
++    if (client != nullptr) ++g_closing;
++#endif
 +  }
 +  if (client == nullptr) return;
 +  // 閉じるのは別のスレッドで(読み込みの途中なら、読み終わるまで待つので、打鍵を止めない)。呼んだ側は
@@ -46585,6 +46720,10 @@ index 000000000..08599237e
 +      client->api_->close(static_cast<AsteriaEngine*>(client->engine_));
 +    }
 +    delete client;
++#if defined(__APPLE__) && defined(__aarch64__)
++    std::lock_guard<std::mutex> lock(g_mu);
++    if (--g_closing == 0) g_closed.notify_all();
++#endif
 +  }).detach();
 +}
 +
@@ -46687,10 +46826,10 @@ index 000000000..08599237e
 +}  // namespace mozc
 diff --git a/src/rewriter/asteria_engine_client.h b/src/rewriter/asteria_engine_client.h
 new file mode 100644
-index 000000000..298979a3c
+index 000000000..d8d911485
 --- /dev/null
 +++ b/src/rewriter/asteria_engine_client.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,101 @@
 +// Copyright 2026, Kotori IME contributors
 +// All rights reserved.
 +//
@@ -46747,6 +46886,11 @@ index 000000000..298979a3c
 +  // Get(gpu) で開いたエンジンを閉じる(GPU のメモリを空ける。Eco に切り替えたとき)。閉じた後は、それまでに
 +  // 受け取ったポインタを使わない。次の Get で開き直す。
 +  static void Close(int gpu);
++#if defined(__APPLE__) && defined(__aarch64__)
++  // Metal の終了処理より先に、最後の利用者が共有エンジンを解放する。
++  static void RetainUser();
++  static void ReleaseUser();
++#endif
 +  // しばらく変換がないときに GPU のモデルを外すまでの秒数(0 = 外さない。docs/adr/0117)。開いているエンジンにはすぐ効き、
 +  // 開く前に呼べば、次に開くエンジンは最初の変換までモデルを読まない。同じ値なら何もしない。古い DLL では何もしない。
 +  static void SetIdleUnload(int seconds);
@@ -56512,10 +56656,10 @@ index 000000000..d80fe21c6
 +#endif  // MOZC_REWRITER_LLAMA_RUNTIME_H_
 diff --git a/src/rewriter/llama_runtime_test.cc b/src/rewriter/llama_runtime_test.cc
 new file mode 100644
-index 000000000..cd1546dc8
+index 000000000..9b7402574
 --- /dev/null
 +++ b/src/rewriter/llama_runtime_test.cc
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,38 @@
 +// Copyright 2026, Kotori IME contributors (BSD-3-Clause, same as Mozc)
 +
 +#include "rewriter/llama_runtime.h"
@@ -56526,6 +56670,12 @@ index 000000000..cd1546dc8
 +namespace {
 +
 +#if defined(__APPLE__) && defined(__aarch64__)
++TEST(LlamaRuntimeTest, StaticAppleBackends) {
++  ASSERT_TRUE(EnsureLlamaRuntime(""));
++  EXPECT_NE(ggml_backend_reg_by_name("MTL"), nullptr);
++  EXPECT_NE(ggml_backend_reg_by_name("BLAS"), nullptr);
++}
++
 +TEST(LlamaRuntimeTest, AppleSiliconMetal) {
 +  EXPECT_TRUE(llama_internal::IsMetalGpu(GGML_BACKEND_DEVICE_TYPE_GPU, "MTL"));
 +  EXPECT_FALSE(llama_internal::IsMetalGpu(GGML_BACKEND_DEVICE_TYPE_CPU, "MTL"));
@@ -56865,10 +57015,10 @@ index 000000000..c31037864
 +}
 diff --git a/src/rewriter/lm_rewriter.cc b/src/rewriter/lm_rewriter.cc
 new file mode 100644
-index 000000000..b4341ecef
+index 000000000..c448faf50
 --- /dev/null
 +++ b/src/rewriter/lm_rewriter.cc
-@@ -0,0 +1,6637 @@
+@@ -0,0 +1,6651 @@
 +// Copyright 2026, Kotori IME contributors (BSD-3-Clause, same as Mozc)
 +
 +#include "rewriter/lm_rewriter.h"
@@ -58973,6 +59123,9 @@ index 000000000..b4341ecef
 +      (correction == nullptr || std::string(correction) == "1");
 +  // Kotori: 設定の初期化を終えてからワーカーを開始する。
 +  worker_ = std::thread([this] { WorkerLoop(); });
++#if defined(__APPLE__) && defined(__aarch64__)
++  AsteriaEngineClient::RetainUser();
++#endif
 +  if (!sync_load_) RequestLoad(config::ConfigHandler::GetCopiedConfig());
 +}
 +
@@ -59248,6 +59401,9 @@ index 000000000..b4341ecef
 +  job_cv_.notify_all();
 +  if (worker_.joinable()) worker_.join();
 +  if (judge_loader_.joinable()) judge_loader_.join();
++#if defined(__APPLE__) && defined(__aarch64__)
++  AsteriaEngineClient::ReleaseUser();
++#endif
 +}
 +
 +void LmRewriter::EnsureLoaded(const std::string& path) const {
@@ -60923,6 +61079,10 @@ index 000000000..b4341ecef
 +  // Asteria: エンジンは専用 GPU があるときだけ使う。GPU のない PC は今までどおり C++ の経路の軽い設定
 +  // (docs/adr/0024)。エンジンは Standard のモデルを使うので、CPU では変換が遅くなり、CI の受入れ
 +  // (GPU のないランナー)で F6 → Enter の確定が間に合わなかった(2026-12-01)。
++#if defined(__APPLE__) && defined(__aarch64__)
++  // 同期評価では裏の読み込みがないので、初回の機器判定前に設定を反映する。
++  if (sync_load_) ApplyDeviceMode(request.config());
++#endif
 +  if (!EngineFits()) return std::nullopt;
 +  AsteriaEngineClient* engine = AsteriaEngineClient::Get(model_dir_, runtime_dir_, EngineGpu());
 +  if (engine == nullptr) return std::nullopt;
@@ -62502,6 +62662,10 @@ index 000000000..b4341ecef
 +        sleeping_ = false;
 +        lock.unlock();
 +        loading_ = true;
++#if defined(__APPLE__) && defined(__aarch64__)
++        // 初回の Metal シェーダーのコンパイル中も入力側がロックを取れるようにする。
++        if (config.kotori_lm_enabled()) EnsureLlamaRuntime(runtime_dir_);
++#endif
 +        {
 +          absl::MutexLock model_lock(mutex_);
 +          // Kotori: PrepareForが品質/モデルを選ぶ前に非同期側でGPUを判定する。
