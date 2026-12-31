@@ -41268,10 +41268,10 @@ index 000000000..0a226f8c4
 +#endif /* ASTERIA_ENGINE_H_ */
 diff --git a/src/rewriter/asteria_engine_client.cc b/src/rewriter/asteria_engine_client.cc
 new file mode 100644
-index 000000000..c695097dc
+index 000000000..08599237e
 --- /dev/null
 +++ b/src/rewriter/asteria_engine_client.cc
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,311 @@
 +// Copyright 2026, Kotori IME contributors
 +// All rights reserved.
 +//
@@ -41309,6 +41309,8 @@ index 000000000..c695097dc
 +#include <windows.h>
 +
 +#include "base/win32/wide_char.h"
++#else
++#include <dlfcn.h>
 +#endif  // _WIN32
 +
 +namespace mozc {
@@ -41320,6 +41322,44 @@ index 000000000..c695097dc
 +}
 +
 +bool Debug() { return std::getenv("KOTORI_LM_DEBUG") != nullptr; }
++
++// エンジンの共有ライブラリを開く。失敗したら理由を error に入れる。
++void* LoadEngineModule(const std::string& path, std::string* error) {
++#ifdef _WIN32
++  HMODULE module = ::LoadLibraryExW(win32::Utf8ToWide(path).c_str(), nullptr,
++                                    LOAD_WITH_ALTERED_SEARCH_PATH);
++  if (module == nullptr) {
++    *error = std::to_string(::GetLastError());
++  }
++  return module;
++#else
++  void* module = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
++  if (module == nullptr) {
++    const char* message = ::dlerror();
++    *error = message != nullptr ? message : "dlopen failed";
++  }
++  return module;
++#endif  // _WIN32
++}
++
++void* FindEngineSymbol(void* module, const char* name) {
++#ifdef _WIN32
++  return reinterpret_cast<void*>(
++      ::GetProcAddress(static_cast<HMODULE>(module), name));
++#else
++  return ::dlsym(module, name);
++#endif  // _WIN32
++}
++
++const char* EngineLibraryName() {
++#if defined(_WIN32)
++  return "asteria_engine.dll";
++#elif defined(__APPLE__)
++  return "libasteria_engine.dylib";
++#else
++  return "libasteria_engine.so";
++#endif
++}
 +
 +std::mutex g_mu;
 +AsteriaEngineClient* g_clients[2] = {nullptr, nullptr};
@@ -41363,21 +41403,21 @@ index 000000000..c695097dc
 +    // ASTERIA_RUST_ENGINE=0 で使わない(比べるため)。
 +    const char* on = std::getenv("ASTERIA_RUST_ENGINE");
 +    if (on != nullptr && std::string(on) == "0") return;
-+#ifdef _WIN32
 +    const std::string server_dir = SystemUtil::GetServerDirectory();
-+    const std::string dll =
-+        EnvOr("ASTERIA_ENGINE_DLL", FileUtil::JoinPath(server_dir, "asteria_engine.dll"));
-+    HMODULE module = ::LoadLibraryExW(win32::Utf8ToWide(dll).c_str(), nullptr,
-+                                      LOAD_WITH_ALTERED_SEARCH_PATH);
++    const std::string dll = EnvOr(
++        "ASTERIA_ENGINE_DLL", FileUtil::JoinPath(server_dir, EngineLibraryName()));
++    std::string load_error;
++    void* module = LoadEngineModule(dll, &load_error);
 +    if (module == nullptr) {
-+      std::fprintf(stderr, "[asteria-engine] %s を読み込めない(%lu)\n", dll.c_str(),
-+                   ::GetLastError());
++      std::fprintf(stderr, "[asteria-engine] %s を読み込めない(%s)\n", dll.c_str(),
++                   load_error.c_str());
 +      return;
 +    }
 +    static Api api;  // 関数の表は 2 つのエンジンで同じ(同じ DLL)。
 +    bool ok = true;
 +    auto load = [&](auto& fn, const char* name) {
-+      fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(::GetProcAddress(module, name));
++      fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(
++          FindEngineSymbol(module, name));
 +      ok = ok && fn != nullptr;
 +    };
 +    load(api.abi_version, "asteria_engine_abi_version");
@@ -41394,13 +41434,13 @@ index 000000000..c695097dc
 +    load(api.result_free, "asteria_engine_result_free");
 +    load(api.close, "asteria_engine_close");
 +    api.set_effort = reinterpret_cast<decltype(api.set_effort)>(
-+        ::GetProcAddress(module, "asteria_engine_set_effort"));
++        FindEngineSymbol(module, "asteria_engine_set_effort"));
 +    api.set_think_preset = reinterpret_cast<decltype(api.set_think_preset)>(
-+        ::GetProcAddress(module, "asteria_engine_set_think_preset"));
++        FindEngineSymbol(module, "asteria_engine_set_think_preset"));
 +    api.cancel = reinterpret_cast<decltype(api.cancel)>(
-+        ::GetProcAddress(module, "asteria_engine_cancel"));
++        FindEngineSymbol(module, "asteria_engine_cancel"));
 +    api.set_idle_unload = reinterpret_cast<decltype(api.set_idle_unload)>(
-+        ::GetProcAddress(module, "asteria_engine_set_idle_unload"));
++        FindEngineSymbol(module, "asteria_engine_set_idle_unload"));
 +    if (!ok || api.abi_version() != ASTERIA_ENGINE_ABI_VERSION) {
 +      std::fprintf(stderr, "[asteria-engine] %s の関数か版が合わない\n", dll.c_str());
 +      return;
@@ -41422,7 +41462,6 @@ index 000000000..c695097dc
 +                   dll.c_str(), dict.c_str(), model_dir.c_str(), runtime.c_str(), tier.c_str());
 +    }
 +    client = new AsteriaEngineClient(&api, engine);
-+#endif  // _WIN32
 +  }();
 +  return client;
 +}
