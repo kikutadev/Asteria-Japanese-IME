@@ -782,15 +782,15 @@ index 6832ad9ef..8cc7eb42a 100644
      srcs = ["qt.bzl"],
 diff --git a/src/bazel/BUILD.llama_cpp.bazel b/src/bazel/BUILD.llama_cpp.bazel
 new file mode 100644
-index 000000000..81408a09c
+index 000000000..ffcf243f8
 --- /dev/null
 +++ b/src/bazel/BUILD.llama_cpp.bazel
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,167 @@
 +# llama.cpp(MIT)。Kotori の LM リランク用(docs/adr/0013、0016)。
 +#
 +# Windows: ヘッダーを使い、実行時にインストール先のDLLを読み込む。
 +#          ggml-baseだけ確保失敗の修正付きで再構築し、他は公式ビルド(GPUはVulkan)。
-+# それ以外(Linux での評価): CPU 版を静的にリンクする。x86-64 の AVX2 を前提にする。
++# それ以外(Linux / macOS での評価): CPU 版を静的にリンクする。x86-64 は AVX2、arm64 は NEON。
 +load("@bazel_skylib//rules:write_file.bzl", "write_file")
 +load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 +
@@ -850,21 +850,36 @@ index 000000000..81408a09c
 +        "ggml/src/ggml-cpu/amx/*.h",
 +        "ggml/src/ggml-cpu/llamafile/*.cpp",
 +        "ggml/src/ggml-cpu/llamafile/*.h",
-+        "ggml/src/ggml-cpu/arch/x86/*.c",
-+        "ggml/src/ggml-cpu/arch/x86/*.cpp",
-+    ]) + [":ggml_version_h"],
-+    copts = [
-+        "-mavx2",
-+        "-mfma",
-+        "-mf16c",
-+        "-w",
-+    ],
++    ]) + select({
++        "@platforms//cpu:arm64": glob([
++            "ggml/src/ggml-cpu/arch/arm/*.c",
++            "ggml/src/ggml-cpu/arch/arm/*.cpp",
++        ]),
++        "//conditions:default": glob([
++            "ggml/src/ggml-cpu/arch/x86/*.c",
++            "ggml/src/ggml-cpu/arch/x86/*.cpp",
++        ]),
++    }) + [":ggml_version_h"],
++    copts = select({
++        "@platforms//cpu:arm64": ["-w"],
++        "//conditions:default": [
++            "-mavx2",
++            "-mfma",
++            "-mf16c",
++            "-w",
++        ],
++    }),
 +    defines = [
 +        "GGML_USE_CPU",
 +        "GGML_SCHED_MAX_COPIES=4",
-+        "_GNU_SOURCE",
-+        "_XOPEN_SOURCE=600",
-+    ],
++    ] + select({
++        # _XOPEN_SOURCE=600 は macOS の BSD 型(u_int 等)を消してしまう。
++        "@platforms//os:macos": [],
++        "//conditions:default": [
++            "_GNU_SOURCE",
++            "_XOPEN_SOURCE=600",
++        ],
++    }),
 +    includes = [
 +        "ggml/src",
 +        "ggml/src/ggml-cpu",
