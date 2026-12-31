@@ -178,6 +178,12 @@ CIのソースhead・checkout commit・run IDと公開用commitを残し、CI ar
 Rust・just・CMake・C/C++ コンパイラ(gcc か clang)・git があればよい。Windows のコードの確認には
 6 章を使う。
 
+### macOS
+
+Xcode Command Line Tools(clang)・Rust・just・CMake(`brew install cmake`)・git があればよい。
+llama.cpp は Metal / Accelerate 有効でビルドされ、`crates/asteria-lm/build.rs` が必要な
+フレームワークをリンクする。
+
 ## 3. Rust: 毎日使うコマンド
 
 | コマンド | 中身 |

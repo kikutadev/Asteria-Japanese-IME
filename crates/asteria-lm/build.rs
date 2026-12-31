@@ -76,7 +76,23 @@ fn main() {
             println!("cargo:rustc-link-lib=dylib=stdc++");
             println!("cargo:rustc-link-lib=dylib=m");
         }
-        "macos" => println!("cargo:rustc-link-lib=dylib=c++"),
+        "macos" => {
+            // llama.cpp の CMake は macOS で Metal / BLAS / Accelerate を既定で
+            // 有効にし、ggml-metal / ggml-blas も作る。作られたものだけを
+            // リンクする(GGML_METAL=OFF 等の構成でも壊れないように)。
+            for lib in ["ggml-metal", "ggml-blas"] {
+                let built = ["lib", "lib64"]
+                    .iter()
+                    .any(|dir| dst.join(dir).join(format!("lib{lib}.a")).exists());
+                if built {
+                    println!("cargo:rustc-link-lib=static={lib}");
+                }
+            }
+            println!("cargo:rustc-link-lib=dylib=c++");
+            println!("cargo:rustc-link-lib=framework=Accelerate");
+            println!("cargo:rustc-link-lib=framework=Metal");
+            println!("cargo:rustc-link-lib=framework=Foundation");
+        }
         // ggml-cpu が CPU の情報をレジストリから読む。
         "windows" => println!("cargo:rustc-link-lib=dylib=advapi32"),
         _ => {}
