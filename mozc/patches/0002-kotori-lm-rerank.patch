@@ -35058,22 +35058,24 @@ index b1af98c8a..99bc7718b 100644
    return name;
  }
 diff --git a/src/gui/config_dialog/BUILD.bazel b/src/gui/config_dialog/BUILD.bazel
-index 335639ca8..2f969e486 100644
+index 335639ca8..64c2b2277 100644
 --- a/src/gui/config_dialog/BUILD.bazel
 +++ b/src/gui/config_dialog/BUILD.bazel
-@@ -29,6 +29,7 @@
+@@ -29,7 +29,9 @@
  
  load(
      "//:build_defs.bzl",
 +    "mozc_cc_test",
      "mozc_infoplist_strings",
++    "mozc_objc_library",
      "mozc_select",
  )
-@@ -147,6 +148,19 @@ mozc_qt_rcc(
+ load(
+@@ -147,6 +149,26 @@ mozc_qt_rcc(
      qrc_name = "qrc_config_dialog",
  )
  
-+# Asteria: HTML の設定画面(docs/adr/0084)。mozc_tool に埋め込み、WebView2 の中だけに出す。
++# Asteria: HTML の設定画面(docs/adr/0084)。mozc_tool に埋め込み、WebView2 または WKWebView の中だけに出す。
 +mozc_qt_rcc(
 +    name = "qrc_kotori_web_settings",
 +    srcs = [
@@ -35086,10 +35088,17 @@ index 335639ca8..2f969e486 100644
 +    qrc_name = "qrc_kotori_web_settings",
 +)
 +
++mozc_objc_library(
++    name = "kotori_web_settings_mac",
++    srcs = ["kotori_web_settings_mac.mm"],
++    hdrs = ["kotori_web_settings_mac.h"],
++    sdk_frameworks = ["Cocoa", "WebKit"],
++)
++
  mozc_cc_qt_library(
      name = "combobox_delegate",
      srcs = [
-@@ -168,6 +182,9 @@ mozc_cc_qt_library(
+@@ -168,6 +190,9 @@ mozc_cc_qt_library(
          "keybinding_editor.cc",
          "keybinding_editor_delegate.cc",
          "keymap_editor.cc",
@@ -35099,7 +35108,7 @@ index 335639ca8..2f969e486 100644
          "roman_table_editor.cc",
          ":moc_character_form_editor",
          ":moc_config_dialog",
-@@ -177,6 +194,7 @@ mozc_cc_qt_library(
+@@ -177,6 +202,7 @@ mozc_cc_qt_library(
          ":moc_keymap_editor",
          ":moc_roman_table_editor",
          ":qrc_config_dialog",
@@ -35107,7 +35116,7 @@ index 335639ca8..2f969e486 100644
      ],
      hdrs = [
          "character_form_editor.h",
-@@ -185,6 +203,9 @@ mozc_cc_qt_library(
+@@ -185,6 +211,9 @@ mozc_cc_qt_library(
          "keybinding_editor.h",
          "keybinding_editor_delegate.h",
          "keymap_editor.h",
@@ -35117,7 +35126,7 @@ index 335639ca8..2f969e486 100644
          "roman_table_editor.h",
          ":uic_config_dialog",
          ":uic_generic_table_editor",
-@@ -201,6 +222,7 @@ mozc_cc_qt_library(
+@@ -201,6 +230,7 @@ mozc_cc_qt_library(
          "//base:config_file_stream",
          "//base:file_stream",
          "//base:file_util",
@@ -35125,7 +35134,7 @@ index 335639ca8..2f969e486 100644
          "//base:port",
          "//base:process",
          "//base:run_level",
-@@ -218,6 +240,7 @@ mozc_cc_qt_library(
+@@ -218,6 +248,7 @@ mozc_cc_qt_library(
          "//gui/base:singleton_window_helper",
          "//protocol:commands_cc_proto",
          "//protocol:config_cc_proto",
@@ -35133,7 +35142,12 @@ index 335639ca8..2f969e486 100644
          "//session:keymap",
          "@com_google_absl//absl/container:btree",
          "@com_google_absl//absl/container:fixed_array",
-@@ -233,8 +256,11 @@ mozc_cc_qt_library(
+@@ -229,12 +260,16 @@ mozc_cc_qt_library(
+         "@com_google_absl//absl/types:span",
+     ] + mozc_select(
+         macos = [
++            ":kotori_web_settings_mac",
+             "//base/mac:mac_util",
          ],
          windows = [
              "//gui/base:win_util",
@@ -35145,7 +35159,7 @@ index 335639ca8..2f969e486 100644
  )
  
  mozc_cc_qt_library(
-@@ -277,3 +303,38 @@ mozc_macos_qt_application(
+@@ -277,3 +312,38 @@ mozc_macos_qt_application(
      ],
      deps = [":config_dialog_main_lib"],
  )
@@ -36438,7 +36452,7 @@ index 85e1c0075..9d7c479f7 100644
    bool SetConfig(const config::Config &config);
    // Set/GetSendStatsChechBox read/write registry or file directly
 diff --git a/src/gui/config_dialog/config_dialog_libmain.cc b/src/gui/config_dialog/config_dialog_libmain.cc
-index 115c7c46b..289f7b205 100644
+index 115c7c46b..a57936283 100644
 --- a/src/gui/config_dialog/config_dialog_libmain.cc
 +++ b/src/gui/config_dialog/config_dialog_libmain.cc
 @@ -33,12 +33,15 @@
@@ -36457,7 +36471,7 @@ index 115c7c46b..289f7b205 100644
  
  int RunConfigDialog(int argc, char *argv[]) {
    Q_INIT_RESOURCE(qrc_config_dialog);
-@@ -55,9 +58,30 @@ int RunConfigDialog(int argc, char *argv[]) {
+@@ -55,9 +58,32 @@ int RunConfigDialog(int argc, char *argv[]) {
  
    mozc::gui::GuiUtil::InstallTranslator("config_dialog");
    mozc::gui::GuiUtil::InstallTranslator("keymap");
@@ -36465,7 +36479,7 @@ index 115c7c46b..289f7b205 100644
  
 -  mozc_config.show();
 -  mozc_config.raise();
-+  // Asteria: Edge の表示部品(WebView2)があれば、HTML で作った設定画面を開く。なければ、または
++  // WebView2 または WKWebView で HTML の設定画面を開く。使えない場合や、
 +  // 作れなかったときは、今までの設定画面を開く(docs/adr/0084)。
 +  std::unique_ptr<mozc::gui::ConfigDialog> classic;
 +  const auto open_classic = [&classic] {
@@ -36478,7 +36492,9 @@ index 115c7c46b..289f7b205 100644
 +  if (mozc::gui::KotoriWebSettingsWindow::Available()) {
 +    Q_INIT_RESOURCE(qrc_kotori_web_settings);
 +    // HTML の画面から開くキーの割り当て・ローマ字の表を、同じ配色にそろえる。
++#ifndef Q_OS_MACOS
 +    mozc::gui::KotoriApplyFluentStyle(app.get());
++#endif
 +    web = std::make_unique<mozc::gui::KotoriWebSettingsWindow>(open_classic);
 +    web->show();
 +    web->raise();
@@ -36493,10 +36509,10 @@ index 115c7c46b..289f7b205 100644
  }
 diff --git a/src/gui/config_dialog/kotori_dashboard_test.cc b/src/gui/config_dialog/kotori_dashboard_test.cc
 new file mode 100644
-index 000000000..1882afc73
+index 000000000..ba978ed98
 --- /dev/null
 +++ b/src/gui/config_dialog/kotori_dashboard_test.cc
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,476 @@
 +// Copyright 2026, Kotori IME contributors (BSD-3-Clause, same as Mozc)
 +#include <QApplication>
 +#include <QDir>
@@ -36659,6 +36675,20 @@ index 000000000..1882afc73
 +  EXPECT_TRUE(status->text().contains(QString::fromUtf8("設定を適用しました")));
 +}
 +#ifdef __APPLE__
++TEST_F(KotoriDashboardTest, ReportsMacDeviceWithoutDxgi) {
++  ASSERT_TRUE(FileUtil::SetContents(
++                  FileUtil::JoinPath(SystemUtil::GetUserProfileDirectory(),
++                                     "kotori_ai_status.txt"),
++                  "state=llm\ndevice=Apple M1 Max\ngpu_usable=1\n")
++                  .ok());
++  KotoriDashboardSample sample;
++  sample.Update();
++  EXPECT_EQ(sample.ai_state, "llm");
++  EXPECT_EQ(sample.device, "Apple M1 Max");
++  EXPECT_EQ(sample.gpu_usable, true);
++  EXPECT_NE(KotoriGpuSummary().find("Apple M1 Max"), std::string::npos);
++}
++
 +TEST_F(KotoriDashboardTest, ShowsDictionaryFallback) {
 +  ASSERT_TRUE(FileUtil::SetContents(
 +                  FileUtil::JoinPath(SystemUtil::GetUserProfileDirectory(),
@@ -38537,10 +38567,10 @@ index 000000000..8db583dea
 +}  // namespace mozc
 diff --git a/src/gui/config_dialog/kotori_settings_data.cc b/src/gui/config_dialog/kotori_settings_data.cc
 new file mode 100644
-index 000000000..5e097f486
+index 000000000..939820489
 --- /dev/null
 +++ b/src/gui/config_dialog/kotori_settings_data.cc
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,455 @@
 +// Copyright 2026, Asteria contributors (BSD-3-Clause, same as Mozc)
 +// 設定画面(Qt の画面と HTML の画面)が共有する、AI の状態・GPU・使い方の数字(docs/adr/0084)。
 +
@@ -38658,7 +38688,10 @@ index 000000000..5e097f486
 +      return text.toUtf8().toStdString();
 +    }
 +  }
-+#endif  // _WIN32
++#elif defined(Q_OS_MACOS)
++  const std::string device = ReadKotoriStatus()["device"];
++  return device.empty() ? "AI の実行環境は未確認です。" : "AI の実行環境: " + device;
++#endif
 +  return "AI に使える GPU が見つかりません。CPU で動く軽い AI を使います。";
 +}
 +
@@ -38872,6 +38905,16 @@ index 000000000..5e097f486
 +          "AIの現在の状態は未確認です。変換サーバーの起動後に更新されます。");
 +  }
 +  if (process) ::CloseHandle(process);
++#elif defined(Q_OS_MACOS)
++  if (!value("state").isEmpty()) {
++    ai = QString::fromUtf8(FormatKotoriAiStatus(status).c_str());
++    ai_state = value("state");
++    device = value("device");
++    if (!value("gpu_usable").isEmpty()) gpu_usable = value("gpu_usable") == QLatin1String("1");
++    if ((ai_state == "llm" || ai_state == "zenz") && !value("missing").isEmpty()) {
++      ai_state = "degraded";
++    }
++  }
 +#else
 +  ai = QString::fromUtf8(FormatKotoriAiStatus(status).c_str());
 +#endif
@@ -39090,15 +39133,16 @@ index 000000000..d928cd3d1
 +#endif  // MOZC_GUI_CONFIG_DIALOG_KOTORI_SETTINGS_DATA_H_
 diff --git a/src/gui/config_dialog/kotori_web_settings.cc b/src/gui/config_dialog/kotori_web_settings.cc
 new file mode 100644
-index 000000000..f2af7f99e
+index 000000000..ae793b993
 --- /dev/null
 +++ b/src/gui/config_dialog/kotori_web_settings.cc
-@@ -0,0 +1,574 @@
+@@ -0,0 +1,696 @@
 +// Copyright 2026, Asteria contributors (BSD-3-Clause, same as Mozc)
 +// HTML で作った設定画面を、Edge の表示部品(WebView2)で開く窓(docs/adr/0084)。
 +
 +#include "gui/config_dialog/kotori_web_settings.h"
 +
++#include <QCloseEvent>
 +#include <QDesktopServices>
 +#include <QDir>
 +#include <QEvent>
@@ -39116,6 +39160,11 @@ index 000000000..f2af7f99e
 +#include <QStandardPaths>
 +#include <QDateTime>
 +#include <QTimer>
++#ifdef Q_OS_MACOS
++#include <QApplication>
++#include <QPalette>
++#include <QStyleHints>
++#endif
 +#include <QUrl>
 +#include <istream>
 +#include <memory>
@@ -39134,6 +39183,10 @@ index 000000000..f2af7f99e
 +#include "gui/config_dialog/roman_table_editor.h"
 +#include "session/keymap.h"
 +
++#ifdef Q_OS_MACOS
++#include "gui/config_dialog/kotori_web_settings_mac.h"
++#endif
++
 +#ifdef _WIN32
 +#include <windows.h>
 +#include <dwmapi.h>
@@ -39147,6 +39200,7 @@ index 000000000..f2af7f99e
 +namespace mozc {
 +namespace gui {
 +namespace {
++#ifdef _WIN32
 +
 +// 設定画面だけに使う名前(.invalid は実在しない名前と決まっている。外へは問い合わせない)。
 +constexpr char kOrigin[] = "https://settings.asteria.invalid";
@@ -39175,7 +39229,6 @@ index 000000000..f2af7f99e
 +  return true;
 +}
 +
-+#ifdef _WIN32
 +using Microsoft::WRL::Callback;
 +using Microsoft::WRL::ComPtr;
 +
@@ -39195,6 +39248,15 @@ index 000000000..f2af7f99e
 +  ComPtr<ICoreWebView2Controller> controller;
 +  ComPtr<ICoreWebView2> view;
 +};
++#elif defined(Q_OS_MACOS)
++struct KotoriWebSettingsWindow::WebView {
++  MacSettingsView mac;
++  bool ready = false;
++  bool closing = false;
++  bool saved = false;
++  QTimer closeTimer;
++  const QPalette classicPalette = QApplication::palette();
++};
 +#else
 +struct KotoriWebSettingsWindow::WebView {};
 +#endif  // _WIN32
@@ -39208,6 +39270,8 @@ index 000000000..f2af7f99e
 +  const bool available = SUCCEEDED(hr) && version != nullptr;
 +  if (version != nullptr) ::CoTaskMemFree(version);
 +  return available;
++#elif defined(Q_OS_MACOS)
++  return !qEnvironmentVariableIsSet("ASTERIA_CLASSIC_SETTINGS");
 +#else
 +  return false;
 +#endif  // _WIN32
@@ -39229,8 +39293,27 @@ index 000000000..f2af7f99e
 +  // Asteria: 1 列の設定がちょうど収まる大きさ(docs/adr/0116)。
 +  resize(std::max(720, std::min(900, available.width() - 64)),
 +         std::max(520, std::min(720, available.height() - 80)));
++#ifdef Q_OS_MACOS
++  web_->closeTimer.setSingleShot(true);
++  connect(&web_->closeTimer, &QTimer::timeout, this,
++          [this] { Fail("close timeout", 0); });
++#endif
 +  ApplyTheme();
 +}
++
++#ifdef Q_OS_MACOS
++void KotoriWebSettingsWindow::closeEvent(QCloseEvent *event) {
++  if (!web_->ready || web_->saved || failed_) {
++    QWidget::closeEvent(event);
++    return;
++  }
++  event->ignore();
++  if (web_->closing) return;
++  web_->closing = true;
++  web_->closeTimer.start(15000);
++  Notify({{"event", "flush"}});
++}
++#endif
 +
 +KotoriWebSettingsWindow::~KotoriWebSettingsWindow() {
 +#ifdef _WIN32
@@ -39239,10 +39322,15 @@ index 000000000..f2af7f99e
 +}
 +
 +void KotoriWebSettingsWindow::Fail(const char *where, long hr) {
-+  LOG(ERROR) << "WebView2 settings failed at " << where << ": 0x" << std::hex
++  LOG(ERROR) << "Web settings failed at " << where << ": 0x" << std::hex
 +             << static_cast<unsigned long>(hr);
 +  if (failed_) return;
 +  failed_ = true;
++#ifdef Q_OS_MACOS
++  web_->mac.Stop();
++  QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
++  QApplication::setPalette(web_->classicPalette);
++#endif
 +  hide();
 +  if (on_failure_) on_failure_();
 +}
@@ -39442,6 +39530,36 @@ index 000000000..f2af7f99e
 +    return false;
 +  }
 +  return true;
++#elif defined(Q_OS_MACOS)
++  const auto read = [](const char *name) {
++    QFile file(QStringLiteral(":/kotori_settings/") + QString::fromLatin1(name));
++    if (!file.open(QIODevice::ReadOnly)) return QByteArray();
++    return file.readAll();
++  };
++  QByteArray html = read("index.html");
++  if (!html.contains("<head>")) return false;
++  html.replace("<head>", R"(<head><meta http-equiv="Content-Security-Policy"
++    content="default-src 'none'; script-src asteria:; style-src asteria: 'unsafe-inline'; base-uri 'none'; form-action 'none'">)");
++  // 編集ダイアログのイベントループや窓の破棄を WebKit のコールバック内で行わない。
++  const bool started = web_->mac.Start(
++      winId(), html.toStdString(), read("settings.css").toStdString(),
++      read("settings.js").toStdString(),
++      [this](std::string json) {
++        QTimer::singleShot(0, this, [this, message = QString::fromStdString(json)] {
++          if (!failed_) Dispatch(message);
++        });
++      },
++      [this](const char *where) {
++        QTimer::singleShot(0, this, [this, where] { Fail(where, 0); });
++      });
++  if (!started) {
++    web_->mac.Stop();
++    return false;
++  }
++  QTimer::singleShot(15000, this, [this] {
++    if (!failed_ && !web_->ready) Fail("initial render", 0);
++  });
++  return true;
 +#else
 +  return false;
 +#endif  // _WIN32
@@ -39451,6 +39569,23 @@ index 000000000..f2af7f99e
 +  const QJsonObject request = QJsonDocument::fromJson(message.toUtf8()).object();
 +  const int id = request.value("id").toInt(-1);
 +  const QString op = request.value("op").toString();
++#ifdef Q_OS_MACOS
++  if (op == "ready") {
++    web_->ready = true;
++    return;
++  }
++  if (op == "flushed" && web_->closing) {
++    web_->closeTimer.stop();
++    web_->closing = false;
++    web_->saved = request.value("ok").toBool();
++    if (web_->saved) close();
++    return;
++  }
++  if (op == "bridgeTimeout" || op == "startupFailed") {
++    Fail("settings bridge", 0);
++    return;
++  }
++#endif
 +  if (op == "close") {
 +    close();
 +    return;
@@ -39458,7 +39593,29 @@ index 000000000..f2af7f99e
 +  if (op == "theme") {
 +    // 画面の配色が変わった。題名の帯をそろえる(返事は要らない)。
 +    light_ = request.value("light").toBool();
++#ifdef Q_OS_MACOS
++    // ネイティブの編集ダイアログにも同じ配色を適用する。
++    const bool automatic = request.value("automatic").toBool();
++    QGuiApplication::styleHints()->setColorScheme(
++        automatic ? Qt::ColorScheme::Unknown
++                  : light_ ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
++    // InitQt は明るい配色を固定する。Fusion の編集画面では明示的に切り替える。
++    QPalette palette = web_->classicPalette;
++    if (!light_) {
++      palette.setColor(QPalette::Window, QColor(32, 32, 32));
++      palette.setColor(QPalette::Base, QColor(24, 24, 24));
++      palette.setColor(QPalette::AlternateBase, QColor(40, 40, 40));
++      palette.setColor(QPalette::Button, QColor(52, 52, 52));
++      for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText}) {
++        palette.setColor(role, Qt::white);
++        palette.setColor(QPalette::Disabled, role, Qt::gray);
++      }
++    }
++    QApplication::setPalette(palette);
++    web_->mac.SetTheme(light_, automatic);
++#else
 +    ApplyTheme();
++#endif
 +    return;
 +  }
 +  Reply(id, bridge_->Handle(request));
@@ -39471,6 +39628,9 @@ index 000000000..f2af7f99e
 +  const std::wstring json = Wide(QString::fromUtf8(
 +      QJsonDocument(envelope).toJson(QJsonDocument::Compact)));
 +  web_->view->PostWebMessageAsJson(json.c_str());
++#elif defined(Q_OS_MACOS)
++  web_->mac.Send(QJsonDocument(QJsonObject{{"id", id}, {"result", result}})
++                     .toJson(QJsonDocument::Compact).toStdString());
 +#endif  // _WIN32
 +}
 +
@@ -39484,6 +39644,9 @@ index 000000000..f2af7f99e
 +        const std::wstring json = Wide(QString::fromUtf8(
 +            QJsonDocument(QJsonObject{{"event", event}}).toJson(QJsonDocument::Compact)));
 +        web_->view->PostWebMessageAsJson(json.c_str());
++#elif defined(Q_OS_MACOS)
++        web_->mac.Send(QJsonDocument(QJsonObject{{"event", event}})
++                           .toJson(QJsonDocument::Compact).toStdString());
 +#endif  // _WIN32
 +      },
 +      Qt::QueuedConnection);
@@ -39655,8 +39818,10 @@ index 000000000..f2af7f99e
 +
 +std::string KotoriWebSettingsWindow::PresetKeymap(
 +    config::Config::SessionKeymap keymap) {
-+  // 「既定」は Windows では MS-IME と同じ割り当て。
-+  if (keymap == config::Config::NONE) keymap = config::Config::MSIME;
++  // 編集元を変換側の既定に合わせる(Mac はことえり、Windows は MS-IME)。
++  if (keymap == config::Config::NONE) {
++    keymap = config::ConfigHandler::GetDefaultKeyMap();
++  }
 +  const char *file = keymap::KeyMapManager::GetKeyMapFileName(keymap);
 +  if (file == nullptr) return "";
 +  std::unique_ptr<std::istream> stream(ConfigFileStream::LegacyOpen(file));
@@ -39670,15 +39835,15 @@ index 000000000..f2af7f99e
 +}  // namespace mozc
 diff --git a/src/gui/config_dialog/kotori_web_settings.h b/src/gui/config_dialog/kotori_web_settings.h
 new file mode 100644
-index 000000000..bb200263c
+index 000000000..c83a383aa
 --- /dev/null
 +++ b/src/gui/config_dialog/kotori_web_settings.h
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,85 @@
 +// Copyright 2026, Asteria contributors (BSD-3-Clause, same as Mozc)
-+// HTML で作った設定画面を、Edge の表示部品(WebView2)で開く窓(docs/adr/0084)。
++// HTML で作った設定画面を、WebView2 または WKWebViewで開く窓(docs/adr/0084)。
 +//
-+// 画面の HTML・CSS・JS は mozc_tool に埋め込み、https://settings.asteria.invalid/ という名前で
-+// この窓の中だけに出す。ネットワークには出ない。WebView2 が使えない PC では、今までの Qt の
++// 画面の HTML・CSS・JS は mozc_tool に埋め込み、OS ごとの内部 URL で
++// この窓の中だけに出す。ネットワークには出ない。WebView が使えない環境 では、今までの Qt の
 +// 設定画面を開く(config_dialog_libmain.cc)。
 +
 +#ifndef MOZC_GUI_CONFIG_DIALOG_KOTORI_WEB_SETTINGS_H_
@@ -39704,16 +39869,16 @@ index 000000000..bb200263c
 +class KotoriWebSettingsWindow : public QWidget,
 +                                public KotoriSettingsBridge::Host {
 + public:
-+  // この PC で WebView2 の実行環境が使えるか。
++  // この環境で WebView の実行環境が使えるか。
 +  static bool Available();
 +  // 設定の asteria_settings_theme と Windows の明るさから、明るい配色にするか。応援のお願いの窓でも使う。
 +  static bool InitialLight();
 +
-+  // on_failure: WebView2 を作れなかったとき(窓を閉じる前に)呼ぶ。今までの設定画面を開くのに使う。
++  // on_failure: WebView を作れなかったとき(窓を閉じる前に)呼ぶ。今までの設定画面を開くのに使う。
 +  explicit KotoriWebSettingsWindow(std::function<void()> on_failure);
 +  ~KotoriWebSettingsWindow() override;
 +
-+  // WebView2 を作り始める。すぐに失敗が分かれば false。
++  // WebView を作り始める。すぐに失敗が分かれば false。
 +  bool Start();
 +
 +  // KotoriSettingsBridge::Host
@@ -39730,6 +39895,9 @@ index 000000000..bb200263c
 +  double GpuVramGb() override;
 +
 + protected:
++#ifdef Q_OS_MACOS
++  void closeEvent(QCloseEvent *event) override;
++#endif
 +  void resizeEvent(QResizeEvent *event) override;
 +  void showEvent(QShowEvent *event) override;
 +  void focusInEvent(QFocusEvent *event) override;
@@ -39771,6 +39939,233 @@ index 000000000..df333ac86
 +  <file alias="settings.js">web/settings.js</file>
 +</qresource>
 +</RCC>
+diff --git a/src/gui/config_dialog/kotori_web_settings_mac.h b/src/gui/config_dialog/kotori_web_settings_mac.h
+new file mode 100644
+index 000000000..02a163c45
+--- /dev/null
++++ b/src/gui/config_dialog/kotori_web_settings_mac.h
+@@ -0,0 +1,31 @@
++// Copyright 2027, Asteria contributors (BSD-3-Clause, same as Mozc)
++#ifndef MOZC_GUI_CONFIG_DIALOG_KOTORI_WEB_SETTINGS_MAC_H_
++#define MOZC_GUI_CONFIG_DIALOG_KOTORI_WEB_SETTINGS_MAC_H_
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <string>
++
++namespace mozc::gui {
++
++// Qt の窓が所有する WebKit 部分。文字列はすべて UTF-8。
++class MacSettingsView {
++ public:
++  using Message = std::function<void(std::string)>;
++  using Failure = std::function<void(const char *)>;
++  MacSettingsView();
++  ~MacSettingsView();
++  bool Start(uintptr_t parent, std::string html, std::string css,
++             std::string js, Message receive, Failure fail);
++  void Send(const std::string &json);
++  void SetTheme(bool light, bool automatic);
++  void Stop();
++
++ private:
++  struct Impl;
++  std::unique_ptr<Impl> impl_;
++};
++
++}  // namespace mozc::gui
++#endif  // MOZC_GUI_CONFIG_DIALOG_KOTORI_WEB_SETTINGS_MAC_H_
+diff --git a/src/gui/config_dialog/kotori_web_settings_mac.mm b/src/gui/config_dialog/kotori_web_settings_mac.mm
+new file mode 100644
+index 000000000..009fc4e7d
+--- /dev/null
++++ b/src/gui/config_dialog/kotori_web_settings_mac.mm
+@@ -0,0 +1,184 @@
++// Copyright 2027, Asteria contributors (BSD-3-Clause, same as Mozc)
++#include "gui/config_dialog/kotori_web_settings_mac.h"
++
++#import <WebKit/WebKit.h>
++
++#include <utility>
++
++namespace {
++NSString *const kPage = @"asteria://settings/index.html";
++NSString *const kStyle = @"asteria://settings/settings.css";
++NSString *const kScript = @"asteria://settings/settings.js";
++
++NSData *Bytes(const std::string &s) {
++  return [NSData dataWithBytes:s.data() length:s.size()];
++}
++}  // namespace
++
++// Qt の窓には AppKit の「編集」メニューがない。WebView にフォーカスが
++// あるときだけ、標準の編集操作をファーストレスポンダーに渡す。
++static BOOL HandleEditingKey(WKWebView *view, NSEvent *event) {
++  if (!view || event.window != view.window) return NO;
++  NSResponder *responder = view.window.firstResponder;
++  NSEventModifierFlags flags = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
++  if ([responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:view] &&
++      (flags == NSEventModifierFlagCommand ||
++       flags == (NSEventModifierFlagCommand | NSEventModifierFlagShift))) {
++    NSString *key = event.charactersIgnoringModifiers.lowercaseString;
++    if ([key isEqualToString:@"z"]) {
++      if (flags & NSEventModifierFlagShift) [responder.undoManager redo];
++      else [responder.undoManager undo];
++      return YES;
++    }
++    if (flags == NSEventModifierFlagCommand) {
++      SEL action = nullptr;
++      if ([key isEqualToString:@"a"]) action = @selector(selectAll:);
++      if ([key isEqualToString:@"c"]) action = @selector(copy:);
++      if ([key isEqualToString:@"v"]) action = @selector(paste:);
++      if ([key isEqualToString:@"x"]) action = @selector(cut:);
++      if (action && [responder tryToPerform:action with:view]) return YES;
++    }
++  }
++  return NO;
++}
++
++// WKUserContentController が保持する。窓や WKWebView を強参照しない。
++@interface AsteriaSettingsHandler : NSObject
++    <WKURLSchemeHandler, WKNavigationDelegate, WKScriptMessageHandler> {
++ @public
++  mozc::gui::MacSettingsView::Message receive;
++  mozc::gui::MacSettingsView::Failure fail;
++}
++@property(nonatomic, copy) NSDictionary<NSString *, NSData *> *resources;
++@end
++
++@implementation AsteriaSettingsHandler
++- (void)webView:(WKWebView *)view startURLSchemeTask:(id<WKURLSchemeTask>)task {
++  NSURL *url = task.request.URL;
++  NSString *key = url.absoluteString;
++  NSData *data = self.resources[key];
++  if (!data) {
++    [task didFailWithError:[NSError errorWithDomain:NSURLErrorDomain
++                                              code:NSURLErrorResourceUnavailable
++                                          userInfo:nil]];
++    return;
++  }
++  NSString *mime = [key isEqualToString:kPage] ? @"text/html" :
++                   [key isEqualToString:kStyle] ? @"text/css" : @"text/javascript";
++  [task didReceiveResponse:[[NSURLResponse alloc] initWithURL:url
++                                                    MIMEType:mime
++                                       expectedContentLength:data.length
++                                            textEncodingName:@"utf-8"]];
++  [task didReceiveData:data];
++  [task didFinish];
++}
++
++- (void)webView:(WKWebView *)view stopURLSchemeTask:(id<WKURLSchemeTask>)task {
++  // 埋め込みデータは start 内で同期的に返す。
++}
++
++- (void)webView:(WKWebView *)view
++    decidePolicyForNavigationAction:(WKNavigationAction *)action
++                    decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
++  BOOL allow = action.targetFrame.isMainFrame &&
++               [action.request.URL.absoluteString isEqualToString:kPage];
++  decide(allow ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
++}
++
++- (void)userContentController:(WKUserContentController *)controller
++      didReceiveScriptMessage:(WKScriptMessage *)message {
++  if (receive && message.frameInfo.isMainFrame &&
++      [message.frameInfo.request.URL.absoluteString isEqualToString:kPage] &&
++      [message.body isKindOfClass:NSString.class]) {
++    receive([(NSString *)message.body UTF8String]);
++  }
++}
++
++- (void)webView:(WKWebView *)view didFailNavigation:(WKNavigation *)navigation
++      withError:(NSError *)error {
++  if (fail) fail("navigation");
++}
++
++- (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation
++      withError:(NSError *)error {
++  if (fail) fail("load");
++}
++
++- (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
++  if (fail) fail("WebContent");
++}
++@end
++
++namespace mozc::gui {
++
++struct MacSettingsView::Impl {
++  WKWebView *view = nil;
++  id editingMonitor = nil;
++  AsteriaSettingsHandler *handler = nil;
++};
++
++MacSettingsView::MacSettingsView() : impl_(std::make_unique<Impl>()) {}
++MacSettingsView::~MacSettingsView() { Stop(); }
++
++bool MacSettingsView::Start(uintptr_t parent, std::string html, std::string css,
++                            std::string js, Message receive, Failure fail) {
++  NSView *host = (__bridge NSView *)reinterpret_cast<void *>(parent);
++  if (!host || html.empty() || css.empty() || js.empty() ||
++      [WKWebView handlesURLScheme:@"asteria"]) return false;
++  AsteriaSettingsHandler *handler = [AsteriaSettingsHandler new];
++  handler->receive = std::move(receive);
++  handler->fail = std::move(fail);
++  handler.resources = @{kPage : Bytes(html), kStyle : Bytes(css), kScript : Bytes(js)};
++  impl_->handler = handler;
++  WKWebViewConfiguration *config = [WKWebViewConfiguration new];
++  config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
++  [config setURLSchemeHandler:handler forURLScheme:@"asteria"];
++  [config.userContentController addScriptMessageHandler:handler name:@"settings"];
++  WKWebView *view = [[WKWebView alloc] initWithFrame:host.bounds configuration:config];
++  impl_->view = view;
++  __weak WKWebView *weakView = view;
++  impl_->editingMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
++      handler:^NSEvent *(NSEvent *event) {
++        return HandleEditingKey(weakView, event) ? nil : event;
++      }];
++  view.navigationDelegate = handler;
++  view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
++  [host addSubview:view];
++  [host.window makeFirstResponder:view];
++  return [view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kPage]]] != nil;
++}
++
++void MacSettingsView::Send(const std::string &json) {
++  AsteriaSettingsHandler *handler = impl_->handler;
++  if (!handler) return;
++  NSString *payload = [[NSString alloc] initWithData:Bytes(json) encoding:NSUTF8StringEncoding];
++  [impl_->view callAsyncJavaScript:@"window.asteriaReceive(JSON.parse(payload))"
++                         arguments:@{@"payload" : payload}
++                           inFrame:nil
++                    inContentWorld:WKContentWorld.pageWorld
++                 completionHandler:^(id result, NSError *error) {
++                   if (error && handler->fail) handler->fail("reply");
++                 }];
++}
++
++void MacSettingsView::SetTheme(bool light, bool automatic) {
++  impl_->view.window.appearance = automatic ? nil : [NSAppearance appearanceNamed:
++      light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
++}
++
++void MacSettingsView::Stop() {
++  if (!impl_->handler) return;
++  if (impl_->editingMonitor) [NSEvent removeMonitor:impl_->editingMonitor];
++  impl_->editingMonitor = nil;
++  impl_->handler->receive = {};
++  impl_->handler->fail = {};
++  WKWebView *view = impl_->view;
++  view.navigationDelegate = nil;
++  [view.configuration.userContentController removeScriptMessageHandlerForName:@"settings"];
++  [view stopLoading];
++  [view removeFromSuperview];
++  impl_->view = nil;
++  impl_->handler = nil;
++}
++
++}  // namespace mozc::gui
 diff --git a/src/gui/config_dialog/web/index.html b/src/gui/config_dialog/web/index.html
 new file mode 100644
 index 000000000..c25690e6c
@@ -40437,13 +40832,13 @@ index 000000000..dc1aeb3b0
 +}
 diff --git a/src/gui/config_dialog/web/settings.js b/src/gui/config_dialog/web/settings.js
 new file mode 100644
-index 000000000..94bb5aa39
+index 000000000..35606cd1e
 --- /dev/null
 +++ b/src/gui/config_dialog/web/settings.js
-@@ -0,0 +1,1532 @@
+@@ -0,0 +1,1591 @@
 +// Asteria の設定画面(docs/adr/0084)。
-+// 設定は変えたらすぐ保存する(元に戻すときは同じ所で戻す)。保存・読み込みは WebView2 の
-+// メッセージで mozc_tool の KotoriSettingsBridge に頼む。WebView2 の外(ブラウザーでの確認)では
++// 設定は変えたらすぐ保存する(元に戻すときは同じ所で戻す)。保存・読み込みは WebView の
++// メッセージで mozc_tool の KotoriSettingsBridge に頼む。通常のブラウザーでの確認では
 +// 見本のデータで動く。
 +'use strict';
 +
@@ -40501,13 +40896,16 @@ index 000000000..94bb5aa39
 +    '<path fill="url(#mark)" transform="translate(6.5 6.5) scale(.84)" d="M27.22 20.25A12 12 0 1 1 13.77 4.21A10.6 10.6 0 1 0 27.22 20.25Z"/></svg>';
 +
 +  // ---------------------------------------------------------------- 橋渡し
-+  const native = window.chrome && window.chrome.webview;
++  const mac = location.protocol === 'asteria:';
++  const native = mac ? window.webkit?.messageHandlers?.settings : window.chrome && window.chrome.webview;
++  // アプリ内で見本のデータを表示しない。接続できなければ Qt 側が従来の画面を開く。
++  if (mac && !native) return;
 +  const pending = new Map();
 +  let nextRequest = 1;
 +
 +  if (native) {
-+    native.addEventListener('message', (event) => {
-+      const { id, result, event: pushed } = event.data || {};
++    const receive = (data) => {
++      const { id, result, event: pushed } = data || {};
 +      if (pushed) {
 +        onPushed(pushed);
 +        return;
@@ -40517,14 +40915,29 @@ index 000000000..94bb5aa39
 +        pending.delete(id);
 +        resolve(result || { ok: false, message: '答えが空でした。' });
 +      }
-+    });
++    };
++    if (mac) window.asteriaReceive = receive;
++    else native.addEventListener('message', (event) => receive(event.data));
 +  }
 +
 +  function call(op, args = {}) {
 +    if (!native) return Preview.call(op, args);
 +    return new Promise((resolve) => {
 +      const id = nextRequest++;
-+      pending.set(id, resolve);
++      // Qt の編集画面や保存先選択では、利用者の操作をいつまでも待てるようにする。
++      if (mac && !['open', 'saveDiagnostics', 'exportRecentConversions'].includes(op)) {
++        const timeout = setTimeout(() => {
++          pending.delete(id);
++          native.postMessage(JSON.stringify({ op: 'bridgeTimeout' }));
++          resolve({ ok: false, message: '設定画面から応答がありません。' });
++        }, 15000);
++        pending.set(id, result => {
++          clearTimeout(timeout);
++          resolve(result);
++        });
++      } else {
++        pending.set(id, resolve);
++      }
 +      // 要求の番号と操作の名前は、引数で上書きしない(返事をこの番号で待つ)。
 +      native.postMessage(JSON.stringify({ ...args, id, op }));
 +    });
@@ -40761,7 +41174,7 @@ index 000000000..94bb5aa39
 +          title: 'キー', items: [
 +            {
 +              type: 'select', key: 'session_keymap', label: 'キーの割り当て',
-+              options: [[-1, '既定(MS-IME と同じ)'], [2, 'MS-IME'], [1, 'ATOK'], [3, 'ことえり'], [0, '自分で変えた割り当て']],
++              options: [[-1, mac ? '既定(ことえりと同じ)' : '既定(MS-IME と同じ)'], [2, 'MS-IME'], [1, 'ATOK'], [3, 'ことえり'], [0, '自分で変えた割り当て']],
 +              filter: ([v]) => v !== 0 || state.env.keymapCustomized || cfg().session_keymap === 0,
 +            },
 +            // docs/adr/0121
@@ -40786,7 +41199,7 @@ index 000000000..94bb5aa39
 +              type: 'select', key: 'shift_key_mode_switch', label: 'Shift を押しながら英字を打ったとき',
 +              options: [[0, '切り替えない'], [1, '英数字にする'], [2, 'カタカナにする']],
 +            },
-+            { type: 'env', key: 'imeHotKeyDisabled', label: 'Ctrl+Shift でキーボードを切り替えない' },
++            { type: 'env', key: 'imeHotKeyDisabled', when: () => !mac, label: 'Ctrl+Shift でキーボードを切り替えない' },
 +          ],
 +        },
 +        {
@@ -40860,7 +41273,7 @@ index 000000000..94bb5aa39
 +          ],
 +        },
 +        {
-+          title: 'お知らせ', items: [
++          title: 'お知らせ', when: () => !mac, items: [
 +            {
 +              type: 'env', key: 'autoUpdate', label: '新しい版が出たら知らせる',
 +              desc: '1 日 1 回 GitHub を見ます。打った文字は送りません。',
@@ -40933,20 +41346,35 @@ index 000000000..94bb5aa39
 +  const calm = matchMedia('(prefers-reduced-motion: reduce)');
 +  const systemLight = matchMedia('(prefers-color-scheme: light)');
 +  let appliedLight = null;
++  let appliedTheme = null;
 +  function applyTheme() {
 +    const theme = (state.config && state.config.asteria_settings_theme) || 0;
 +    const light = theme === 1 || (theme !== 2 && systemLight.matches);
 +    document.documentElement.dataset.theme = light ? 'light' : 'dark';
-+    if (light !== appliedLight) {
++    if (light !== appliedLight || (mac && appliedTheme !== theme)) {
++      appliedTheme = theme;
 +      appliedLight = light;
-+      if (native) native.postMessage(JSON.stringify({ id: -1, op: 'theme', light }));
++      if (mac) native.postMessage(JSON.stringify({ id: -1, op: 'theme', light, automatic: theme === 0 }));
++      else if (native) native.postMessage(JSON.stringify({ id: -1, op: 'theme', light }));
 +    }
 +  }
 +  systemLight.addEventListener('change', applyTheme);
 +  // 設定を読み終えるまでは既定(Windows に合わせる)で出す(読み込み中に黒く光らないように)。
 +  document.documentElement.dataset.theme = systemLight.matches ? 'light' : 'dark';
 +
++  // キー編集や終了の前に、入力待ちと送信済みの両方を確定する。
++  async function flushChanges() {
++    do {
++      if (saveTimer) save();
++      const current = saving;
++      await current;
++      if (!saveTimer && current === saving) return $('#save-error').hidden;
++    } while (true);
++  }
++
 +  function save() {
++    clearTimeout(saveTimer);
++    saveTimer = 0;
 +    applyTheme();
 +    const env = pendingEnv;
 +    pendingEnv = {};
@@ -40957,6 +41385,7 @@ index 000000000..94bb5aa39
 +        showSaveError(result.message);
 +        return;
 +      }
++      if (mac) $('#save-error').hidden = true;
 +      lastSavedJson = JSON.stringify(result.config);
 +      if (JSON.stringify(state.config) === JSON.stringify(config)) state.config = result.config;
 +      state.env = result.env || state.env;
@@ -41014,6 +41443,7 @@ index 000000000..94bb5aa39
 +  }
 +
 +  async function openNative(target) {
++    if (mac && !(await flushChanges())) return;
 +    const result = await call('open', { target });
 +    if (!result.ok) {
 +      toast(result.message, 'bad');
@@ -41387,6 +41817,7 @@ index 000000000..94bb5aa39
 +  // いま入っている版。アプリの印と名前は、この画面ではここにだけ出す。
 +  function buildAbout(item) {
 +    const button = h('button', { class: 'btn', type: 'button', text: '更新を確認', onclick: checkUpdate });
++    if (mac) button.hidden = true;
 +    const row = rowShell(item, button,
 +      h('div', { class: 'row-desc selectable', text: `バージョン ${state.env.version || '不明'}` }));
 +    row.classList.add('about');
@@ -41546,7 +41977,14 @@ index 000000000..94bb5aa39
 +    toast('消しました。');
 +  }
 +
-+  function onPushed(e) {
++  async function onPushed(e) {
++    if (mac && e.event === 'flush') {
++      document.body.inert = true;
++      const ok = await flushChanges();
++      if (!ok) document.body.inert = false;
++      native.postMessage(JSON.stringify({ op: 'flushed', ok }));
++      return;
++    }
 +    if (e.event === 'update') showUpdateResult(e.result);
 +  }
 +
@@ -41793,6 +42231,9 @@ index 000000000..94bb5aa39
 +    // 動いていない・縮小動作中のときは理由を、ふだんは動いている場所を出す。
 +    const trouble = s && (s.state === 'error' || s.state === 'degraded');
 +    homeEls.ai.textContent = !s ? '' : trouble ? s.ai : s.state === 'off' ? '' : `${s.device === 'CPU' ? 'CPU' : gpuName()} で動きます`;
++    if (mac && s && !trouble && s.state !== 'off') {
++      homeEls.ai.textContent = s.device ? `${s.device} で動きます` : '';
++    }
 +    homeEls.ai.hidden = !homeEls.ai.textContent;
 +    homeEls.memory.textContent = s && s.memoryGb ? `メモリ ${s.memoryGb.toFixed(1)} GB` : '';
 +    const usage = (s && s.usage) || [];
@@ -41838,7 +42279,13 @@ index 000000000..94bb5aa39
 +
 +  // ---------------------------------------------------------------- キー操作
 +  document.addEventListener('keydown', (e) => {
-+    if ((e.ctrlKey && e.key.toLowerCase() === 'f') || (e.key === '/' && !e.target.closest('input, textarea, select'))) {
++    if (mac && e.isComposing) return;
++    if (mac && e.metaKey && e.key.toLowerCase() === 'w') {
++      e.preventDefault();
++      native.postMessage(JSON.stringify({ op: 'close' }));
++      return;
++    }
++    if (((mac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 'f') || (e.key === '/' && !e.target.closest('input, textarea, select'))) {
 +      e.preventDefault();
 +      $('#search').focus();
 +      $('#search').select();
@@ -41854,6 +42301,7 @@ index 000000000..94bb5aa39
 +  });
 +
 +  const search = $('#search');
++  if (mac) search.title = '⌘F';
 +  let searchTimer = 0;
 +  search.addEventListener('input', () => {
 +    clearTimeout(searchTimer);
@@ -41865,6 +42313,7 @@ index 000000000..94bb5aa39
 +    }, 90);
 +  });
 +  search.addEventListener('keydown', (e) => {
++    if (mac && e.isComposing) return;
 +    if (e.key === 'Escape' && search.value) {
 +      e.stopPropagation();
 +      search.value = '';
@@ -41878,6 +42327,10 @@ index 000000000..94bb5aa39
 +  async function start() {
 +    const result = await call('load');
 +    if (!result.ok) {
++      if (mac) {
++        native.postMessage(JSON.stringify({ op: 'startupFailed' }));
++        return;
++      }
 +      $('#loading').replaceChildren(
 +        h('div', { text: result.message || '設定を読み込めませんでした。' }),
 +        h('button', { class: 'btn', type: 'button', text: 'もう一度読み込む', onclick: () => location.reload() }));
@@ -41892,6 +42345,7 @@ index 000000000..94bb5aa39
 +    $('#app').hidden = false;
 +    const first = [location.hash.slice(1), rememberedPage()].find((id) => PAGES.some((p) => p.id === id));
 +    go(first || 'home');
++    if (mac) native.postMessage(JSON.stringify({ op: 'ready' }));
 +  }
 +
 +  // ---------------------------------------------------------------- 見本(WebView2 の外での確認用)
