@@ -1,0 +1,18 @@
+#!/bin/bash
+# 同じ入力ソースや Mach サービスが二重に登録されるのを防ぐ。
+set -eu
+[[ "$3" == / ]] || exit 1
+for home in /Users/*; do
+  for path in "$home/Library/Input Methods/Asteria.app" \
+      "$home/Library/LaunchAgents/org.asteria.inputmethod.Japanese."{Converter,Renderer}.plist; do
+    if [[ -e "$path" || -L "$path" ]]; then
+      echo "先にユーザー専用版を取り外してください: $path" >&2
+      exit 1
+    fi
+  done
+done
+# 未確定の文字や設定を失わないよう、動作中のプロセスは強制終了しない。
+if /usr/bin/pgrep -f '^/Library/Input Methods/Asteria[.]app/' >/dev/null; then
+  echo "Asteria を終了してから更新してください。" >&2
+  exit 1
+fi

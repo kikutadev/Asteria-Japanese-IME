@@ -103,6 +103,8 @@ bash mozc/tools/stage_macos.sh "$src" "$src"/bazel-out/*/bin/mac/mozc_macos.zip 
 python mozc/tools/test_macos_data.py target/macos/Asteria.app "$src"
 ```
 
+全ユーザー向けの [macOS パッケージの作成・検査と削除](macos-package.md) にはこの出力を使う。
+
 複数のビルドがある場合は今回の `mozc_macos.zip` を一つ指定する。出力先に既存の
 Asteria.app があれば別のディレクトリを指定する。短文語彙は固有名詞との重複を除くために取得し、
 この構成では辞書に加えない。固有名詞と連語は Mozc のビルド時に組み込み、固有名詞は

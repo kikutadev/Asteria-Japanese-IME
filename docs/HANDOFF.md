@@ -1,6 +1,6 @@
 # 現在の引き継ぎ(2026-12-31、公開版は v5.21.0)
 
-macOS フォークでは設定画面を WKWebView に対応させた。[検証結果と画面](verification/macos-settings/README.md)。非公開のローカル検証まで。
+macOS フォークでは設定画面を WKWebView に対応させた。[検証結果と画面](verification/macos-settings/README.md)。[ローカル用 pkg](macos-package.md) を作成・展開した。専用 Mac での初回導入、更新、削除は未確認 (#10)。
 
 **次にやること**:
 - **MultiType は、初めはオフのまま**にする。[結果](verification/multitype-20261230.md)を見て、利用者が 12/30 に決めた。次の版でも変えない。
