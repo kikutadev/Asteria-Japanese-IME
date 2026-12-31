@@ -6,6 +6,10 @@
  * 存在する場合は動的ロードへ切り替え、無い環境(単体テスト・CI)では
  * 静的リンクの llama.cpp へ自動フォールバックする。
  */
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <sys/sysctl.h>
+#endif
+
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -47,6 +51,11 @@ static void lm_lifecycle_unlock(void) {
 #endif
 
 static void asteria_lm_quiet(enum ggml_log_level level, const char * text, void * user_data) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (text && strstr(text, "offloaded ") && getenv("KOTORI_LM_DEBUG")) {
+        fputs(text, stderr);
+    }
+#endif
     (void) level;
     (void) text;
     (void) user_data;
@@ -295,6 +304,38 @@ static void select_best_gpu(int use_gpu, int allow_integrated) {
 }
 #endif
 
+#if defined(__APPLE__) && defined(__aarch64__)
+// ggml reports Apple Silicon Metal as GPU, but its memory is shared.
+static void select_metal(int use_gpu, int allow_integrated) {
+    g_dyn.gpu_dev = NULL;
+    g_dyn.has_gpu = g_dyn.is_integrated = 0;
+    g_dyn.gpu_vram = 0;
+    g_dyn.gpu_name[0] = '\0';
+    const char * force = getenv("ASTERIA_LM_DEVICE");
+    const char * kotori = getenv("KOTORI_LM_DEVICE");
+    if (!use_gpu || !allow_integrated || (force && !strcmp(force, "cpu")) ||
+        (kotori && !strcmp(kotori, "cpu"))) return;
+
+    uint64_t physical = 0;
+    size_t len = sizeof physical;
+    if (sysctlbyname("hw.memsize", &physical, &len, NULL, 0) != 0 ||
+        physical < ((size_t) 3 << 30)) return;
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+        if (ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_GPU ||
+            strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev)), "MTL")) continue;
+        size_t available = 0, total = 0;
+        ggml_backend_dev_memory(dev, &available, &total);
+        if (total < ((size_t) 3 << 30)) continue;
+        g_dyn.gpu_dev = dev;
+        g_dyn.has_gpu = g_dyn.is_integrated = 1;
+        g_dyn.gpu_vram = physical < total ? physical : total;
+        snprintf(g_dyn.gpu_name, sizeof g_dyn.gpu_name, "%s", ggml_backend_dev_description(dev));
+        break;
+    }
+}
+#endif
+
 static int32_t asteria_lm_init_runtime_locked(const char * dir, int use_gpu, int allow_integrated) {
 #ifdef _WIN32
     if (g_dyn.active) {
@@ -391,6 +432,9 @@ dyn_fail:
         llama_backend_init();
         g_dyn.initialized_static = 1;
     }
+#if defined(__APPLE__) && defined(__aarch64__)
+    select_metal(use_gpu, allow_integrated);
+#endif
     return 0;
 }
 
@@ -413,12 +457,20 @@ int32_t asteria_lm_using_dynamic(void) {
     return g_dyn.active;
 }
 
+static int gpu_runtime_ready(void) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    return g_dyn.initialized_static;
+#else
+    return g_dyn.active;
+#endif
+}
+
 int32_t asteria_lm_has_gpu(void) {
-    return g_dyn.active && g_dyn.has_gpu;
+    return gpu_runtime_ready() && g_dyn.has_gpu;
 }
 
 int32_t asteria_lm_gpu_is_integrated(void) {
-    return g_dyn.active && g_dyn.is_integrated;
+    return gpu_runtime_ready() && g_dyn.is_integrated;
 }
 
 int32_t asteria_lm_gpu_is_cuda(void) {
@@ -426,11 +478,11 @@ int32_t asteria_lm_gpu_is_cuda(void) {
 }
 
 size_t asteria_lm_gpu_vram_bytes(void) {
-    return g_dyn.active ? g_dyn.gpu_vram : 0;
+    return gpu_runtime_ready() ? g_dyn.gpu_vram : 0;
 }
 
 const char * asteria_lm_gpu_name(void) {
-    return g_dyn.active ? g_dyn.gpu_name : "";
+    return gpu_runtime_ready() ? g_dyn.gpu_name : "";
 }
 
 struct llama_model * asteria_lm_load(const char * path, int vocab_only) {
@@ -454,6 +506,13 @@ struct llama_model * asteria_lm_load(const char * path, int vocab_only) {
         struct llama_model_params params = llama_model_default_params();
         params.vocab_only = vocab_only != 0;
         params.n_gpu_layers = 0;
+#if defined(__APPLE__) && defined(__aarch64__)
+        ggml_backend_dev_t devices[] = {g_dyn.gpu_dev, NULL};
+        if (!params.vocab_only && devices[0]) {
+            params.devices = devices;
+            params.n_gpu_layers = 999;
+        }
+#endif
         model = llama_model_load_from_file(path, params);
     }
     lm_lifecycle_unlock();

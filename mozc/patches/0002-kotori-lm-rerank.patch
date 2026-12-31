@@ -45610,7 +45610,7 @@ index 0d2eb3455..ce3cdfd4f 100644
    // For example, "私の" is created from composition "わたしのなまえ".
    bool create_partial_candidates = false;
 diff --git a/src/rewriter/BUILD.bazel b/src/rewriter/BUILD.bazel
-index 4bbcddeca..cb4a15af6 100644
+index 4bbcddeca..a38577fbe 100644
 --- a/src/rewriter/BUILD.bazel
 +++ b/src/rewriter/BUILD.bazel
 @@ -30,6 +30,7 @@
@@ -45754,7 +45754,7 @@ index 4bbcddeca..cb4a15af6 100644
          ":merger_rewriter",
          ":number_rewriter",
          ":remove_redundant_candidate_rewriter",
-@@ -1743,3 +1785,448 @@ mozc_cc_test(
+@@ -1743,3 +1785,458 @@ mozc_cc_test(
          "//testing:gunit_main",
      ],
  )
@@ -45765,6 +45765,16 @@ index 4bbcddeca..cb4a15af6 100644
 +    srcs = ["llama_runtime.cc"],
 +    hdrs = ["llama_runtime.h"],
 +    deps = ["@llama_cpp//:llama"],
++)
++
++mozc_cc_test(
++    name = "llama_runtime_test",
++    size = "small",
++    srcs = ["llama_runtime_test.cc"],
++    deps = [
++        ":llama_runtime",
++        "//testing:gunit_main",
++    ],
 +)
 +
 +# Kotori: WindowsのSHA-256。未対応OSでは識別不能として補正を無効にする。
@@ -55903,10 +55913,10 @@ index 000000000..a2f153529
 +}  // namespace mozc
 diff --git a/src/rewriter/llama_runtime.cc b/src/rewriter/llama_runtime.cc
 new file mode 100644
-index 000000000..239d1beaa
+index 000000000..6ab57396f
 --- /dev/null
 +++ b/src/rewriter/llama_runtime.cc
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,515 @@
 +// Copyright 2026, Kotori IME contributors (BSD-3-Clause, same as Mozc)
 +
 +#include "rewriter/llama_runtime.h"
@@ -55918,6 +55928,10 @@ index 000000000..239d1beaa
 +#include <string>
 +
 +#include "llama.h"
++
++#if defined(__APPLE__) && defined(__aarch64__)
++#include <sys/sysctl.h>
++#endif
 +
 +#ifdef _WIN32
 +#include <windows.h>
@@ -55948,6 +55962,22 @@ index 000000000..239d1beaa
 +// 小さければ CUDA を選ぶ。別の GPU なら、これまでどおりメモリの大きい方を選ぶ。
 +constexpr size_t kCudaPreference = size_t{1} << 30;  // 1 GiB
 +
++#if defined(__APPLE__) && defined(__aarch64__)
++bool IsMetal(ggml_backend_dev_t dev) {
++  return llama_internal::IsMetalGpu(
++      ggml_backend_dev_type(dev), ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev)));
++}
++
++size_t PhysicalMemory() {
++  static const size_t bytes = [] {
++    size_t value = 0;
++    size_t len = sizeof(value);
++    return sysctlbyname("hw.memsize", &value, &len, nullptr, 0) == 0 ? value : size_t{0};
++  }();
++  return bytes;
++}
++#endif
++
 +// 機器の一覧から AI を載せる GPU を選ぶ(LlamaGpuDevice)。関数は Windows では DLL から引いた
 +// もの、それ以外は静的にリンクしたもの。integrated なら内蔵 GPU から選ぶ。
 +template <typename Count, typename Get, typename Type, typename Memory,
@@ -55963,9 +55993,17 @@ index 000000000..239d1beaa
 +  size_t best_total = 0;
 +  for (size_t i = 0; i < count(); ++i) {
 +    ggml_backend_dev_t dev = get(i);
++#if defined(__APPLE__) && defined(__aarch64__)
++    const bool metal = IsMetal(dev);
++    if ((metal ? GGML_BACKEND_DEVICE_TYPE_IGPU : type(dev)) != want) continue;
++#else
 +    if (type(dev) != want) continue;
++#endif
 +    size_t free = 0, total = 0;
 +    memory(dev, &free, &total);
++#if defined(__APPLE__) && defined(__aarch64__)
++    if (metal) total = llama_internal::MetalMemory(PhysicalMemory(), total);
++#endif
 +    if (total < min_memory) continue;
 +    const size_t rank = total + (IsCudaName(name(dev)) ? kCudaPreference : 0);
 +    if (rank > best_total) {
@@ -56060,6 +56098,9 @@ index 000000000..239d1beaa
 +  if (dev == nullptr) return 0;
 +  size_t free = 0, total = 0;
 +  ggml_backend_dev_memory(dev, &free, &total);
++#if defined(__APPLE__) && defined(__aarch64__)
++  if (IsMetal(dev)) total = llama_internal::MetalMemory(PhysicalMemory(), total);
++#endif
 +  return total >> 20;
 +}
 +
@@ -56393,26 +56434,42 @@ index 000000000..239d1beaa
 +#endif  // _WIN32
 diff --git a/src/rewriter/llama_runtime.h b/src/rewriter/llama_runtime.h
 new file mode 100644
-index 000000000..44ff0ef69
+index 000000000..d80fe21c6
 --- /dev/null
 +++ b/src/rewriter/llama_runtime.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,72 @@
 +// Copyright 2026, Kotori IME contributors (BSD-3-Clause, same as Mozc)
 +//
 +// Kotori: llama.cpp の実行時の準備(docs/adr/0016)。
 +//
 +// Windows では、インストール先に同梱した llama.cpp の公式ビルド(llama.dll、ggml*.dll)を
 +// 実行時に読み込む。ggml は GPU(Vulkan)と CPU の種類ごとの DLL から使えるものを自動で選ぶので、
-+// ユーザーは CUDA Toolkit などを入れなくてよい。Windows 以外は静的にリンクした CPU 版を使う。
++// ユーザーは CUDA Toolkit などを入れなくてよい。Windows 以外は静的にリンクした llama.cpp を使う。
 +
 +#ifndef MOZC_REWRITER_LLAMA_RUNTIME_H_
 +#define MOZC_REWRITER_LLAMA_RUNTIME_H_
 +
 +#include <string>
++#include <string_view>
 +
 +#include "ggml-backend.h"
 +
 +namespace mozc {
++
++#if defined(__APPLE__) && defined(__aarch64__)
++namespace llama_internal {
++// ggml は Apple Silicon の Metal を専用 GPU として列挙する。
++// 共有メモリと Metal の推奨作業領域の小さい方に ADR 0078 を適用する。
++inline bool IsMetalGpu(enum ggml_backend_dev_type type, std::string_view backend) {
++  return type == GGML_BACKEND_DEVICE_TYPE_GPU && backend == "MTL";
++}
++
++inline size_t MetalMemory(size_t physical, size_t working_set) {
++  const size_t bytes = physical < working_set ? physical : working_set;
++  return bytes >= (size_t{3} << 30) ? bytes : 0;
++}
++}  // namespace llama_internal
++#endif
 +
 +// llama.cpp を使える状態にする。dir は DLL のあるフォルダ(Windows のみ使う)。
 +// 2 回目以降は前の結果を返す。
@@ -56453,6 +56510,44 @@ index 000000000..44ff0ef69
 +}  // namespace mozc
 +
 +#endif  // MOZC_REWRITER_LLAMA_RUNTIME_H_
+diff --git a/src/rewriter/llama_runtime_test.cc b/src/rewriter/llama_runtime_test.cc
+new file mode 100644
+index 000000000..cd1546dc8
+--- /dev/null
++++ b/src/rewriter/llama_runtime_test.cc
+@@ -0,0 +1,32 @@
++// Copyright 2026, Kotori IME contributors (BSD-3-Clause, same as Mozc)
++
++#include "rewriter/llama_runtime.h"
++
++#include "testing/gunit.h"
++
++namespace mozc {
++namespace {
++
++#if defined(__APPLE__) && defined(__aarch64__)
++TEST(LlamaRuntimeTest, AppleSiliconMetal) {
++  EXPECT_TRUE(llama_internal::IsMetalGpu(GGML_BACKEND_DEVICE_TYPE_GPU, "MTL"));
++  EXPECT_FALSE(llama_internal::IsMetalGpu(GGML_BACKEND_DEVICE_TYPE_CPU, "MTL"));
++  EXPECT_FALSE(llama_internal::IsMetalGpu(GGML_BACKEND_DEVICE_TYPE_GPU, "Vulkan"));
++  constexpr size_t limit = size_t{3} << 30;
++  EXPECT_EQ(llama_internal::MetalMemory(0, limit), 0);
++  EXPECT_EQ(llama_internal::MetalMemory(limit, limit - 1), 0);
++  EXPECT_EQ(llama_internal::MetalMemory(limit, limit * 2), limit);
++  EXPECT_EQ(llama_internal::MetalMemory(limit * 2, limit), limit);
++}
++#endif
++
++TEST(LlamaRuntimeTest, ForceCpu) {
++  LlamaForceCpu(true);
++  EXPECT_EQ(LlamaGpuDevice(), nullptr);
++  EXPECT_FALSE(LlamaGpuIsIntegrated());
++  EXPECT_EQ(LlamaGpuMemoryMb(), 0);
++  LlamaForceCpu(false);
++}
++
++}  // namespace
++}  // namespace mozc
 diff --git a/src/rewriter/llm_correction_eval_main.cc b/src/rewriter/llm_correction_eval_main.cc
 new file mode 100644
 index 000000000..d5640c186
