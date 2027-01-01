@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# 同じモデル・辞書で順番に測る。ビルドや別の評価と同時に実行しない。
+set -euo pipefail
+src=$(cd "${1:?Mozc の src を指定}" && pwd)
+models=$(cd "${2:?Asteria.app を指定}/Contents/Resources" && pwd)
+mkdir -p "$(dirname "${3:?新規の結果ディレクトリを指定}")"
+mkdir "$3"
+out=$(cd "$3" && pwd)
+cd "$(dirname "$0")/../.."
+root=$PWD
+for key in ${!KOTORI_@} ${!ASTERIA_@}; do unset "$key"; done
+converter="$src/bazel-bin/converter/converter_main"
+session="$src/bazel-bin/session/session_handler_main"
+engine="$models/libasteria_engine.dylib"
+test -x "$converter" && test -x "$session" && test -f "$engine" || {
+  echo "変換器、セッション、エンジンのいずれかがありません" >&2
+  exit 1
+}
+(cd "$models" && shasum -a 256 -c "$root/mozc/tools/macos-data.sha256")
+shasum -a 256 "$converter" "$session" "$engine" > "$out/binaries.sha256"
+bash eval/fetch.sh
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/empty"
+export KOTORI_INSTALL_DIR="$models" KOTORI_MODEL_DIR="$models" KOTORI_RUNTIME_DIR="$models"
+export ASTERIA_ENGINE_DLL="$engine" ASTERIA_ENGINE_DICT="$models/asteria_system.dict"
+
+for data in eval/data/ajimee-bench.json eval/sets/asteria-daily.json; do
+  for mode in mozc asteria; do
+    name="$out/$mode-$(basename "$data" .json)"
+    echo "$name"
+    (
+      if [[ $mode == mozc ]]; then
+        unset ASTERIA_ENGINE_DLL ASTERIA_ENGINE_DICT
+        export ASTERIA_RUST_ENGINE=0 KOTORI_MODEL_DIR="$work/empty" KOTORI_RUNTIME_DIR="$work/empty"
+      fi
+      KOTORI_LM_PRELOAD=0 KOTORI_LM_DEBUG=1 python3 mozc/eval_baseline.py "$converter" \
+        --context --data "$data" --out "$name.json" --stderr "$name.stderr" > "$name.log"
+      head -1 "$name.log"
+      if [[ $mode == asteria ]]; then
+        grep -qF '[asteria-engine] reading=' "$name.stderr" || {
+          echo "AI エンジンの変換を確認できません" >&2
+          exit 1
+        }
+      fi
+    )
+  done
+done
+
+python3 mozc/tools/session_eval.py "$session" --models "$models" --context \
+  --data eval/sets/asteria-daily.json --n 40 --key-interval 80 --immediate-space --out "$out/session.json"
+grep -Fxq 'gpu_usable=1' "$out/session.json.ai_status.txt"
+
+# Windows の既存記録と同じく最初の 12 問を除く。初回の打ち切りも別に報告する。
+python3 - "$out/session.json" <<'PY'
+import json
+import math
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    rows = json.load(f)
+if len(rows) != 40 or any(r.get("skipped") for r in rows):
+    raise SystemExit("Space の測定が 40 問そろっていません")
+for r in rows:
+    if r["space_to_candidate_ms"] >= 10000:
+        print(f'注意: {r["index"]} は Space から 10 秒以上。候補が届いたか要確認')
+times = sorted(r["space_to_candidate_ms"] for r in rows[12:])
+# session_eval.py が使う中央値は偶数件のとき中央 2 件の大きい方。
+print(f"Space 13〜40 問目: 中央値 {times[len(times)//2]:.1f} ms、"
+      f"p90 {times[math.ceil(len(times)*.90)-1]:.1f} ms、"
+      f"p95 {times[math.ceil(len(times)*.95)-1]:.1f} ms、最大 {times[-1]:.1f} ms")
+PY
+
+# 予測・負荷試験の CLI にはプロファイル引数がないため、一時ディレクトリを渡す。
+export KOTORI_CONVERTER_MAIN="$work/converter" EVAL_CONVERTER="$converter" EVAL_WORK="$work"
+ln -s "$converter.runfiles" "$work/converter.runfiles"
+cat > "$work/converter" <<'WRAPPER'
+#!/bin/bash
+set -e
+profile=$(mktemp -d "$EVAL_WORK/profile.XXXXXX")
+exec "$EVAL_CONVERTER" --user_profile_dir="$profile" "$@"
+WRAPPER
+chmod +x "$work/converter"
+python3 mozc/eval_predict.py "$work/converter" --warm 1 --suggest \
+  --data eval/sets/asteria-predict.json --out "$out/predictions.json" | tee "$out/predictions.log"
+python3 -u mozc/tools/stress_test.py | tee "$out/stress.log"
+grep -Fxq 'exit 0 commands 381' "$out/stress.log"
+if grep -q '^HANG' "$out/stress.log"; then exit 1; fi
+shasum -a 256 -c "$out/binaries.sha256"
