@@ -39,6 +39,7 @@ def main():
     ap.add_argument("--ai-state", default="llm",
                     help="起動後に待つ AI の状態(kotori_ai_status の state、カンマ区切り。既定 llm。"
                          "AI を切る評価は off、CPU は zenz,llm。any で確かめない)")
+    ap.add_argument("--cold", action="store_true", help="準備用の打鍵と待機を省き、起動直後に入力する")
     ap.add_argument("--warm", type=float, default=15)
     ap.add_argument("--n", type=int, default=0)
     ap.add_argument("--config", action="append", default=[],
@@ -121,13 +122,16 @@ def main():
             # 設定画面の項目をこのセッションだけ変える(品質の比較など)。モデルの読み込みより前に送る。
             name, value = item.split("=", 1)
             send("SET_CONFIG\t" + name + "\t" + value)
-        send("SEND_KEY\tON\nSEND_KEYS\tai")
-        time.sleep(args.warm)
-        send("SEND_KEY\tESC")
-        if args.ai_state != "any":
-            state = eval_ai.wait_ai(Path(profile) / "session", lambda: (send("SEND_KEYS\tai"), send("SEND_KEY\tESC")),
-                                    allow=tuple(args.ai_state.split(",")))
-            print(f"AI: {state}", file=sys.stderr)
+        if args.cold:
+            send("SEND_KEY\tON")
+        else:
+            send("SEND_KEY\tON\nSEND_KEYS\tai")
+            time.sleep(args.warm)
+            send("SEND_KEY\tESC")
+            if args.ai_state != "any":
+                state = eval_ai.wait_ai(Path(profile) / "session", lambda: (send("SEND_KEYS\tai"), send("SEND_KEY\tESC")),
+                                        allow=tuple(args.ai_state.split(",")))
+                print(f"AI: {state}", file=sys.stderr)
         for it in items:
             # 打ち間違いの問は、打ったキーをそのまま送る(かなから組み立て直すと間違いが消えるため)。
             romaji = it.get("romaji") or to_romaji(it["input"])
@@ -238,8 +242,10 @@ def main():
     if len(times) != len(scored):
         print(f"Space 後に候補が届かず打ち切り {len(scored) - len(times)} 件（時間の集計から除外）", file=sys.stderr)
     p95 = times[max(0, -(-len(times) * 95 // 100) - 1)] if times else 0
+    latency = (f"中央値 {times[len(times) // 2]:.0f}ms p95 {p95:.0f}ms 最大 {times[-1]:.0f}ms"
+               if times else "計測完了なし")
     print(f"{args.data}: {sum(r['ok'] for r in scored)}/{len(scored)} (skipped {len(rows) - len(scored)}) "
-          f"Space→候補 中央値 {times[len(times) // 2] if times else 0:.0f}ms p95 {p95:.0f}ms 最大 {times[-1] if times else 0:.0f}ms")
+          f"Space→候補 {latency}")
     keys = sorted(r["key_max_ms"] for r in scored if r.get("key_max_ms") is not None)
     if keys:
         print(f"打鍵の応答(問ごとの最大): 中央値 {keys[len(keys) // 2]:.0f}ms 最大 {keys[-1]:.0f}ms")

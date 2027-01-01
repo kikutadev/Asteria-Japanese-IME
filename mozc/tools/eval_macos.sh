@@ -8,7 +8,7 @@ mkdir "$3"
 out=$(cd "$3" && pwd)
 cd "$(dirname "$0")/../.."
 root=$PWD
-for key in ${!KOTORI_@} ${!ASTERIA_@}; do unset "$key"; done
+for key in ${!KOTORI_@} ${!ASTERIA_@} ${!GGML_@}; do unset "$key"; done
 converter="$src/bazel-bin/converter/converter_main"
 session="$src/bazel-bin/session/session_handler_main"
 engine="$models/libasteria_engine.dylib"
@@ -22,29 +22,40 @@ bash eval/fetch.sh
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/empty"
+# ggml はアプリではバンドル内、CLI では実行ファイルの隣を探す。
+shaders="$models/AsteriaConverter.app/Contents/Resources"
+if [[ -f "$shaders/default.metallib" ]]; then
+  shasum -a 256 "$shaders/"*.metallib >> "$out/binaries.sha256"
+  cp "$shaders/"*.metallib "$work/"
+  for exe in "$converter" "$session"; do
+    cp "$exe" "$work/"
+    ln -s "$exe.runfiles" "$work/$(basename "$exe").runfiles"
+  done
+  converter="$work/converter_main"
+  session="$work/session_handler_main"
+fi
 export KOTORI_INSTALL_DIR="$models" KOTORI_MODEL_DIR="$models" KOTORI_RUNTIME_DIR="$models"
 export ASTERIA_ENGINE_DLL="$engine" ASTERIA_ENGINE_DICT="$models/asteria_system.dict"
 
-for data in eval/data/ajimee-bench.json eval/sets/asteria-daily.json; do
-  for mode in mozc asteria; do
-    name="$out/$mode-$(basename "$data" .json)"
-    echo "$name"
-    (
-      if [[ $mode == mozc ]]; then
-        unset ASTERIA_ENGINE_DLL ASTERIA_ENGINE_DICT
-        export ASTERIA_RUST_ENGINE=0 KOTORI_MODEL_DIR="$work/empty" KOTORI_RUNTIME_DIR="$work/empty"
-      fi
-      KOTORI_LM_PRELOAD=0 KOTORI_LM_DEBUG=1 python3 mozc/eval_baseline.py "$converter" \
-        --context --data "$data" --out "$name.json" --stderr "$name.stderr" > "$name.log"
-      head -1 "$name.log"
-      if [[ $mode == asteria ]]; then
-        grep -qF '[asteria-engine] reading=' "$name.stderr" || {
-          echo "AI エンジンの変換を確認できません" >&2
-          exit 1
-        }
-      fi
-    )
-  done
+# 起動直後に入力を開始する。準備完了の通知を待つ通常測定とは分ける。
+for attempt in 1 2 3; do
+  python3 mozc/tools/session_eval.py "$session" --cold --models "$models" --context \
+    --data eval/sets/asteria-daily.json --n 1 --key-interval 80 --immediate-space --timeline \
+    KOTORI_LM_DEBUG=1 --out "$out/cold-$attempt.json"
+  python3 - "$out/cold-$attempt.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    (cold,) = json.load(f)
+if cold.get("skipped") or cold["timed_out"] or not cold["ok"]:
+    raise SystemExit("起動直後の変換に失敗")
+trace = Path(sys.argv[1] + ".timeline.txt").read_text(encoding="utf-8")
+if not any(f'reading={cold["input"]} ' in line and " ai=0 " in line for line in trace.splitlines()):
+    raise SystemExit("起動直後の AI 採点を確認できません")
+print(f'起動直後の Space {cold["space_to_candidate_ms"]:.1f} ms')
+PY
 done
 
 python3 mozc/tools/session_eval.py "$session" --models "$models" --context \
@@ -71,6 +82,30 @@ print(f"Space 13〜40 問目: 中央値 {times[len(times)//2]:.1f} ms、"
       f"p90 {times[math.ceil(len(times)*.90)-1]:.1f} ms、"
       f"p95 {times[math.ceil(len(times)*.95)-1]:.1f} ms、最大 {times[-1]:.1f} ms")
 PY
+
+for data in eval/data/ajimee-bench.json eval/sets/asteria-daily.json; do
+  for mode in mozc asteria; do
+    name="$out/$mode-$(basename "$data" .json)"
+    echo "$name"
+    (
+      if [[ $mode == mozc ]]; then
+        unset ASTERIA_ENGINE_DLL ASTERIA_ENGINE_DICT
+        export ASTERIA_RUST_ENGINE=0 KOTORI_MODEL_DIR="$work/empty" KOTORI_RUNTIME_DIR="$work/empty"
+      fi
+      KOTORI_LM_PRELOAD=0 KOTORI_LM_DEBUG=1 python3 mozc/eval_baseline.py "$converter" \
+        --context --data "$data" --out "$name.json" --stderr "$name.stderr" > "$name.log"
+      head -1 "$name.log"
+      if [[ $mode == asteria ]]; then
+        grep -qE '^\[asteria-engine\] reading=.* ai=0 ' "$name.stderr" || {
+          echo "AI エンジンの変換を確認できません" >&2
+          exit 1
+        }
+      fi
+    )
+  done
+done
+
+python3 mozc/tools/test_macos_fallback.py "$converter" "$models/../.." | tee "$out/fallback.log"
 
 # 予測・負荷試験の CLI にはプロファイル引数がないため、一時ディレクトリを渡す。
 export KOTORI_CONVERTER_MAIN="$work/converter" EVAL_CONVERTER="$converter" EVAL_WORK="$work"
