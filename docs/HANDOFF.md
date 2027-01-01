@@ -2,6 +2,7 @@
 
 macOS フォークでは設定画面を WKWebView に対応させた。[検証結果と画面](verification/macos-settings/README.md)。非公開のローカル検証まで。
 Apple Silicon の [Metal・CPU・辞書変換の検証](verification/macos-metal-fallback.md)を完了した。初回 Space の待ち時間は #11 で調査中。
+[上流への提案草案と PR 分割案](macos-upstream.md)は未投稿。最初の候補は Rust のリンク修正。
 
 **次にやること**:
 - **MultiType は、初めはオフのまま**にする。[結果](verification/multitype-20261230.md)を見て、利用者が 12/30 に決めた。次の版でも変えない。
