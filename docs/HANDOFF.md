@@ -2,6 +2,9 @@
 
 macOS フォークでは設定画面を WKWebView に対応させた。[検証結果と画面](verification/macos-settings/README.md)。非公開のローカル検証まで。
 
+[Apple Silicon の評価（#11）](verification/macos-evaluation-20270101.md)で AJIMEE は 191/200。
+Space の初回に 10 秒以内に候補が届かない例があり、原因は未特定。CI 手順は実機で確認済み。
+
 **次にやること**:
 - **MultiType は、初めはオフのまま**にする。[結果](verification/multitype-20261230.md)を見て、利用者が 12/30 に決めた。次の版でも変えない。
 - **v5.21.0 の知らせを始める。** 12/31 21:31 に公開した([記録](verification/release-v5210-20261231.md))。知らせは、まだ v5.20.0 のもの(10 台に 1 台、12/30 15:34 から)のまま。
