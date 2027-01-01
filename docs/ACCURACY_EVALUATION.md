@@ -25,7 +25,7 @@
 
 ## 再現コマンド
 
-空のモデル/ランタイムディレクトリでMozc対照、同梱モデル/ランタイムでStandardを順に走らせる。親のASTERIA変数を除去し、`ASTERIA_LM_PRELOAD=0`、Standardは `ASTERIA_LM_BEAMS=4` と `ASTERIA_LM_LLM_TOP=4` を固定する。
+空のモデル/ランタイムディレクトリでMozc対照、同梱モデル/ランタイムでStandardを順に走らせる。親のASTERIA変数を除去し、`KOTORI_LM_PRELOAD=0`、Standardは `KOTORI_LM_BEAMS=4` と `KOTORI_LM_LLM_TOP=4` を固定する。
 
 ```text
 python mozc/eval_baseline.py <固定converter_main.exe> --context --data <固定データ.json> --out <MozcまたはStandard.json> --stderr <原票.stderr>
