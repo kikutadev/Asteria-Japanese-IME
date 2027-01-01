@@ -55,4 +55,13 @@ python3 mozc/tools/test_macos_coexistence.py "$out/Asteria.app" "$asteria_src" "
   `.history.db` が更新され、相手側の全 DB はバイト単位で一致した。
 - 再起動後にカンマとピリオドを入力。Asteria は「,」「。」、本家は「、」「．」になり、個別の設定が反映された。
 - OSS 辞書での確認。Asteria の検証コマンドはシステム側の dylib を読み込めず、AI の選び直しは未検証。
-  両アプリを入力ソースとして同時登録した状態での切り替えと、実際の変換・描画サービスへの接続は未確認。
+
+## ユーザー領域への同時導入
+
+本家 Mozc.app を Asteria.app と同じ ~/Library/Input Methods に導入し、ユーザーの LaunchAgents に
+本家の Converter と Renderer を登録した。launchctl で両製品の計 4 サービスが同時に running になった。
+
+本家の登録と有効化 API は成功を返したが、別プロセスから調べると親入力ソースは無効で、
+ひらがなの選択は OSStatus -50。システム設定の追加画面でも Mozc を検索できなかった。
+再ログイン後に有効な入力ソース一覧を再確認する。導入済みのアプリとサービスは再利用し、
+登録済みのものを再インストールしない。実アプリでの相互切り替えは未確認。
