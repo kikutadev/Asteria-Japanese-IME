@@ -106,7 +106,6 @@ Rust と Mozc の両方を事前コンパイル用にビルドし、変換サー
 `default.metallib` と、生成された場合は `ggml-tensor.metallib` を同梱する。
 CLI の単独実行では同じファイルを実行ファイルの隣に置く。
 `mozc/tools/eval_macos.sh` は一時ディレクトリでこの配置を作る。
-出力先に既存の
 全ユーザー向けの [macOS パッケージの作成・検査と削除](macos-package.md) にはこの出力を使う。
 
 複数のビルドがある場合は今回の `mozc_macos.zip` を一つ指定する。出力先に既存の
