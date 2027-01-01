@@ -44,6 +44,9 @@ def check(app, src, work):
     resources = copy / "Contents/Resources"
     helper = resources / "AsteriaConverter.app"
     exe = helper / "Contents/MacOS/AsteriaConverter"
+    shaders = helper / "Contents/Resources"
+    for shader in shaders.glob("*.metallib"):
+        assert (exe.parent / shader.name).samefile(shader), shader.name
     exe.unlink()
     shutil.copy2(src / "bazel-bin/converter/converter_main", exe)
     subprocess.run(["codesign", "-f", "-s", "-", helper], check=True)

@@ -39,6 +39,11 @@ if [[ $# == 4 ]]; then
   mkdir -p "$shaders"
   cp "$4/default.metallib" "$shaders/"
   if [[ -f "$4/ggml-tensor.metallib" ]]; then cp "$4/ggml-tensor.metallib" "$shaders/"; fi
+  # Rust の dylib は親アプリにあり、bundleForClass で変換サーバーの
+  # Resources を見つけられない。ggml のもう一つの探索先からも同じ実体を読む。
+  for shader in "$shaders/"*.metallib; do
+    ln -s "../Resources/$(basename "$shader")" "$helper/Contents/MacOS/"
+  done
   codesign --force --sign - "$helper"
 fi
 codesign --force --sign - "$res/libasteria_engine.dylib"
