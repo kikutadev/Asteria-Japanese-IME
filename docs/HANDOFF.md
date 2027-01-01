@@ -1,6 +1,8 @@
 # 現在の引き継ぎ(2026-12-31、公開版は v5.21.0)
 
 macOS フォークでは設定画面を WKWebView に対応させた。[検証結果と画面](verification/macos-settings/README.md)。非公開のローカル検証まで。
+Apple Silicon の [Metal・CPU・辞書変換の検証](verification/macos-metal-fallback.md)を完了した。初回 Space の待ち時間は #11 で調査中。
+[上流への提案草案と PR 分割案](macos-upstream.md)は未投稿。最初の候補は Rust のリンク修正。
 
 [Apple Silicon の評価（#11）](verification/macos-evaluation-20270101.md)で AJIMEE は 191/200。
 Space の初回に 10 秒以内に候補が届かない例があり、原因は未特定。CI 手順は実機で確認済み。
