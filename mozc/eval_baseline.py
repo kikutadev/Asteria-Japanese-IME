@@ -155,6 +155,9 @@ def run_conversions(args, exe, cwd, items, env):
             # AI を通らずに答える(同じ読みに別の前の文が付くたびに起動し直すので、長い前の文のセットでは
             # ほとんどの問題がそうなっていた。カード 99、2026-12-09)。
             batch_env.setdefault("ASTERIA_ENGINE_WAIT_LOADING", "1")
+            # 同期ロードでないと、GPU判定とモデル読み込みが終わるまでの変換がAIを通らず、
+            # 短い評価セットでは全問AIなしになる（2027-01-01 Mac実測、issue #23）。
+            batch_env.setdefault("KOTORI_LM_PRELOAD", "0")
             # --context なしで外部の文脈マップが混入するのを防ぐ。
             batch_env.pop("KOTORI_LM_CONTEXT_MAP", None)
             if args.context:
