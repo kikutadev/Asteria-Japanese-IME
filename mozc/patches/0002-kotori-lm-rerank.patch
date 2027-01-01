@@ -46966,10 +46966,10 @@ index 000000000..0a226f8c4
 +#endif /* ASTERIA_ENGINE_H_ */
 diff --git a/src/rewriter/asteria_engine_client.cc b/src/rewriter/asteria_engine_client.cc
 new file mode 100644
-index 000000000..17ed3782d
+index 000000000..b63446bec
 --- /dev/null
 +++ b/src/rewriter/asteria_engine_client.cc
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,352 @@
 +// Copyright 2026, Kotori IME contributors
 +// All rights reserved.
 +//
@@ -47231,7 +47231,13 @@ index 000000000..17ed3782d
 +}
 +
 +bool AsteriaEngineClient::AnyReady() {
++#if defined(__APPLE__) && defined(__aarch64__)
++  // Asteria: 入力中の英単語判定では Get がエンジンを開いている間も打鍵を返す。
++  std::unique_lock<std::mutex> lock(g_mu, std::try_to_lock);
++  if (!lock.owns_lock()) return false;
++#else
 +  std::lock_guard<std::mutex> lock(g_mu);
++#endif
 +  for (const AsteriaEngineClient* client : g_clients) {
 +    if (client != nullptr && client->state() == State::kReady) return true;
 +  }
@@ -57507,10 +57513,10 @@ index 000000000..c31037864
 +}
 diff --git a/src/rewriter/lm_rewriter.cc b/src/rewriter/lm_rewriter.cc
 new file mode 100644
-index 000000000..a5c4d94b2
+index 000000000..79b639dc1
 --- /dev/null
 +++ b/src/rewriter/lm_rewriter.cc
-@@ -0,0 +1,6666 @@
+@@ -0,0 +1,6677 @@
 +// Copyright 2026, Kotori IME contributors (BSD-3-Clause, same as Mozc)
 +
 +#include "rewriter/lm_rewriter.h"
@@ -59723,7 +59729,14 @@ index 000000000..a5c4d94b2
 +
 +void LmRewriter::Touch(const config::Config& config) const {
 +  last_activity_us_ = SteadyNowUs();
++#if defined(__APPLE__) && defined(__aarch64__)
++  // Asteria: 読み込み中はワーカーが同じ設定を渡す。打鍵で dylib の初期化を待たない。
++  if (!loading_.load()) {
++    AsteriaEngineClient::SetIdleUnload(IdleUnloadMs(config) / 1000);
++  }
++#else
 +  AsteriaEngineClient::SetIdleUnload(IdleUnloadMs(config) / 1000);
++#endif
 +  if (config.kotori_lm_enabled() && sleeping_.exchange(false)) {
 +    RequestLoad(config);
 +  }
@@ -59830,6 +59843,10 @@ index 000000000..a5c4d94b2
 +
 +bool LmRewriter::EngineReadsKeys(const ConversionRequest& request,
 +                                 const std::string& reading) const {
++#if defined(__APPLE__) && defined(__aarch64__)
++  // Asteria: 打ち間違いの判定からも起動中の Get を待たない。
++  if (loading_.load()) return false;
++#endif
 +  if (!sentence_ || !request.config().kotori_lm_enabled() || request.incognito_mode() ||
 +      !EngineFits()) {
 +    return false;

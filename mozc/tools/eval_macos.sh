@@ -38,10 +38,20 @@ export KOTORI_INSTALL_DIR="$models" KOTORI_MODEL_DIR="$models" KOTORI_RUNTIME_DI
 export ASTERIA_ENGINE_DLL="$engine" ASTERIA_ENGINE_DICT="$models/asteria_system.dict"
 
 # 起動直後に入力を開始する。準備完了の通知を待つ通常測定とは分ける。
-for attempt in 1 2 3; do
+for attempt in 1 2 3 slow; do
+  library=$engine
+  if [[ $attempt == slow ]]; then
+    # 元の dylib の ID はビルド時の絶対パス。検査用コピーだけを書き換える。
+    cp "$engine" "$work/engine.dylib"
+    install_name_tool -id @loader_path/engine.dylib "$work/engine.dylib"
+    codesign -f -s - "$work/engine.dylib"
+    library="$work/slow.dylib"
+    xcrun clang -dynamiclib -I"$src/rewriter" mozc/tools/slow_macos_engine.c \
+      -Xlinker -reexport_library -Xlinker "$work/engine.dylib" -o "$library"
+  fi
   python3 mozc/tools/session_eval.py "$session" --cold --models "$models" --context \
     --data eval/sets/asteria-daily.json --n 1 --key-interval 80 --immediate-space --timeline \
-    KOTORI_LM_DEBUG=1 --out "$out/cold-$attempt.json"
+    ASTERIA_ENGINE_DLL="$library" KOTORI_LM_DEBUG=1 --out "$out/cold-$attempt.json"
   python3 - "$out/cold-$attempt.json" <<'PY'
 import json
 from pathlib import Path
@@ -54,7 +64,10 @@ if cold.get("skipped") or cold["timed_out"] or not cold["ok"]:
 trace = Path(sys.argv[1] + ".timeline.txt").read_text(encoding="utf-8")
 if not any(f'reading={cold["input"]} ' in line and " ai=0 " in line for line in trace.splitlines()):
     raise SystemExit("起動直後の AI 採点を確認できません")
-print(f'起動直後の Space {cold["space_to_candidate_ms"]:.1f} ms')
+print(f'{Path(sys.argv[1]).stem}: Space {cold["space_to_candidate_ms"]:.1f} ms、最長打鍵 {cold["key_max_ms"]:.1f} ms')
+if Path(sys.argv[1]).stem == "cold-slow":
+    if "test open delay 2000ms" not in trace or cold["key_max_ms"] >= 1000:
+        raise SystemExit("エンジン起動中の打鍵応答を確認できません")
 PY
 done
 
