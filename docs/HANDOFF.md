@@ -1,11 +1,13 @@
 # 現在の引き継ぎ(2026-12-31、公開版は v5.21.0)
 
 macOS フォークでは設定画面を WKWebView に対応させた。[検証結果と画面](verification/macos-settings/README.md)。非公開のローカル検証まで。
-Apple Silicon の [Metal・CPU・辞書変換の検証](verification/macos-metal-fallback.md)を完了した。初回 Space の待ち時間は #11 で調査中。
+Apple Silicon の [Metal・CPU・辞書変換の検証](verification/macos-metal-fallback.md)を完了した。
 [上流への提案草案と PR 分割案](macos-upstream.md)は未投稿。最初の候補は Rust のリンク修正。
 
 [Apple Silicon の評価（#11）](verification/macos-evaluation-20270101.md)で AJIMEE は 191/200。
-Space の初回に 10 秒以内に候補が届かない例があり、原因は未特定。CI 手順は実機で確認済み。
+モデル入りアプリの作成には `mozc/tools/build_macos_metal.sh` を使う。
+準備完了後の初回 Space は 10 秒で打ち切り → 455 ms、40 問全問正解。
+起動直後は最大 3.71 秒の待ちが残る。定常時の再比較とホスト CI は未完了。
 
 **次にやること**:
 - **MultiType は、初めはオフのまま**にする。[結果](verification/multitype-20261230.md)を見て、利用者が 12/30 に決めた。次の版でも変えない。
