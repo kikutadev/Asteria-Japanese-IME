@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 同梱データを検証し、Bazel の出力からローカル確認用の署名済みアプリを作る。
 set -euo pipefail
-if [[ $# != 3 ]]; then
-  echo "Usage: $0 <Mozc src> <one mozc_macos.zip> <output directory>" >&2
+if [[ $# != 3 && $# != 4 ]]; then
+  echo "Usage: $0 <Mozc src> <one mozc_macos.zip> <output directory> [Metal library directory]" >&2
   exit 2
 fi
 src="$(cd "${1:?patched Mozc src}" && pwd)"
@@ -33,6 +33,14 @@ cp "$root/target/release/libasteria_engine_ffi.dylib" "$res/libasteria_engine.dy
 cp "$root/target/kotori/"{zenz-v2.5-small-q8_0,genmai-310M-q8_0,tinyswallow-1.5b-q5_k_m}.gguf "$res/"
 cp "$data/"NOTICE-{zenz,tinyswallow,third-party,fast-collocations}.txt "$res/"
 (cd "$res" && shasum -a 256 -c "$root/mozc/tools/macos-data.sha256")
+if [[ $# == 4 ]]; then
+  helper="$res/AsteriaConverter.app"
+  shaders="$helper/Contents/Resources"
+  mkdir -p "$shaders"
+  cp "$4/default.metallib" "$shaders/"
+  if [[ -f "$4/ggml-tensor.metallib" ]]; then cp "$4/ggml-tensor.metallib" "$shaders/"; fi
+  codesign --force --sign - "$helper"
+fi
 codesign --force --sign - "$res/libasteria_engine.dylib"
 codesign --force --sign - "$app"
 python3 "$root/mozc/tools/check_macos_bundle.py" "$app" "$src"

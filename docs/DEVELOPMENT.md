@@ -97,13 +97,16 @@ python training/genmai/convert.py target/genmai-310M target/kotori/genmai-310M-q
 bash training/llm/make.sh "$(command -v llama-quantize)"
 python training/lexicon/stage_package.py --out "$data"
 python mozc/tools/stage_ut_lexicon.py --mozc-src "$src" --out "$data"
-cargo build --release --locked -p asteria-engine-ffi -p asteria-dictc
-(cd "$src" && bazelisk build //mac:mozc_macos //converter:converter_main //server:mozc_server --config release_build --define=asteria_short_lexicon=false --define=asteria_name_lexicon=true --jobs=4)
-bash mozc/tools/stage_macos.sh "$src" "$src"/bazel-out/*/bin/mac/mozc_macos.zip target/macos
+bash mozc/tools/build_macos_metal.sh "$src" target/macos
 python mozc/tools/test_macos_data.py target/macos/Asteria.app "$src"
 ```
 
-複数のビルドがある場合は今回の `mozc_macos.zip` を一つ指定する。出力先に既存の
+アプリ用には Xcode の Metal Toolchain が必要（`xcrun metal -v` で確認）。
+Rust と Mozc の両方を事前コンパイル用にビルドし、変換サーバーのバンドルに
+`default.metallib` と、生成された場合は `ggml-tensor.metallib` を同梱する。
+CLI の単独実行では同じファイルを実行ファイルの隣に置く。
+`mozc/tools/eval_macos.sh` は一時ディレクトリでこの配置を作る。
+出力先に既存の
 Asteria.app があれば別のディレクトリを指定する。短文語彙は固有名詞との重複を除くために取得し、
 この構成では辞書に加えない。固有名詞と連語は Mozc のビルド時に組み込み、固有名詞は
 Rust のシステム辞書にも加える。genmai は配布元が履歴を復元したため、Mac では同じ

@@ -859,10 +859,10 @@ index 6832ad9ef..84eb23067 100644
 +)
 diff --git a/src/bazel/BUILD.llama_cpp.bazel b/src/bazel/BUILD.llama_cpp.bazel
 new file mode 100644
-index 000000000..6b068545f
+index 000000000..d8b4ef0e6
 --- /dev/null
 +++ b/src/bazel/BUILD.llama_cpp.bazel
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,229 @@
 +# llama.cpp(MIT)。Kotori の LM リランク用(docs/adr/0013、0016)。
 +#
 +# Windows: ヘッダーを使い、実行時にインストール先のDLLを読み込む。
@@ -933,17 +933,29 @@ index 000000000..6b068545f
 +    tools = ["@//bazel:embed_ggml_metal"],
 +)
 +
++# Asteria: 配布時は Rust 側の CMake で作った同じ版の default.metallib を同梱する。
++config_setting(
++    name = "precompiled_metal",
++    define_values = {"asteria_precompile_metal": "true"},
++)
++
 +objc_library(
 +    name = "ggml_metal",
-+    srcs = [":metal_kernels"] + glob([
++    srcs = select({
++        ":precompiled_metal": [],
++        "//conditions:default": [":metal_kernels"],
++    }) + glob([
 +        "ggml/src/ggml-metal/*.cpp",
 +        "ggml/src/ggml-blas/*.cpp",
 +    ]),
 +    non_arc_srcs = glob(["ggml/src/ggml-metal/*.m"]),
 +    hdrs = glob(["ggml/src/*.h", "ggml/src/ggml-metal/*.h"]),
-+    copts = [
++    copts = select({
++        # 同じプロセスの Rust エンジンが登録する Objective-C クラスと分ける。
++        ":precompiled_metal": ["-DGGMLMetalClass=AsteriaMozcMetalClass"],
++        "//conditions:default": ["-DGGML_METAL_EMBED_LIBRARY"],
++    }) + [
 +        "-w",
-+        "-DGGML_METAL_EMBED_LIBRARY",
 +        "-DGGML_BLAS_USE_ACCELERATE",
 +        "-DACCELERATE_NEW_LAPACK",
 +        "-DACCELERATE_LAPACK_ILP64",
@@ -57495,10 +57507,10 @@ index 000000000..c31037864
 +}
 diff --git a/src/rewriter/lm_rewriter.cc b/src/rewriter/lm_rewriter.cc
 new file mode 100644
-index 000000000..c448faf50
+index 000000000..a5c4d94b2
 --- /dev/null
 +++ b/src/rewriter/lm_rewriter.cc
-@@ -0,0 +1,6651 @@
+@@ -0,0 +1,6666 @@
 +// Copyright 2026, Kotori IME contributors (BSD-3-Clause, same as Mozc)
 +
 +#include "rewriter/lm_rewriter.h"
@@ -59643,6 +59655,17 @@ index 000000000..c448faf50
 +  } else {
 +    // Asteria: エンジンが GPU で受け持つときは、エンジンが LLM を持つ(C++ の LLM は読まない)。
 +    const bool engine_llm = engine && !gpu.empty() && EngineGpu() > 0;
++#if defined(__APPLE__) && defined(__aarch64__)
++    // Asteria: EngineServes は Metal の準備中も true。Rust の初回推論が
++    // 終わる前に設定画面や計測側へ llm と知らせない。
++    if (engine_llm) {
++      const auto* client = AsteriaEngineClient::Get(model_dir_, runtime_dir_, EngineGpu());
++      if (client != nullptr && client->state() == AsteriaEngineClient::State::kLoading) {
++        line("state", "loading");
++        return text;
++      }
++    }
++#endif
 +    line("state", llm_ != nullptr || engine_llm ? "llm" : "zenz");
 +    // エンジンが受け持つ間は、C++ の生成の AI を読んでいなくても、エンジンが使う AI の名前を出す。
 +    if (scorer_ == nullptr) {
@@ -63110,7 +63133,7 @@ index 000000000..c448faf50
 +      mutex_.Unlock();
 +      WriteStatusFile(text);
 +      last_status_us = SteadyNowUs();
-+      status_pending = false;
++      status_pending = absl::StartsWith(text, "state=loading\n");
 +    }
 +    Job job;
 +    {
@@ -63129,7 +63152,7 @@ index 000000000..c448faf50
 +          mutex_.Unlock();
 +          WriteStatusFile(text);
 +          last_status_us = SteadyNowUs();
-+          status_pending = false;
++          status_pending = absl::StartsWith(text, "state=loading\n");
 +        }
 +        lock.lock();
 +      }
@@ -63244,6 +63267,10 @@ index 000000000..c448faf50
 +          });
 +        }
 +        loading_ = false;
++#if defined(__APPLE__) && defined(__aarch64__)
++        // Asteria: 入力がなくても準備完了を 1 秒ごとに再確認する。
++        status_pending = true;
++#endif
 +        continue;
 +      }
 +      job = std::move(*job_);
