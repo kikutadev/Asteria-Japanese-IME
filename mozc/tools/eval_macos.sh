@@ -61,9 +61,10 @@ with open(sys.argv[1], encoding="utf-8") as f:
     rows = json.load(f)
 if len(rows) != 40 or any(r.get("skipped") for r in rows):
     raise SystemExit("Space の測定が 40 問そろっていません")
-for r in rows:
-    if r["space_to_candidate_ms"] >= 10000:
-        print(f'注意: {r["index"]} は Space から 10 秒以上。候補が届いたか要確認')
+timeouts = [r["index"] for r in rows if r["timed_out"]]
+if timeouts:
+    raise SystemExit(f"Space 後に候補が届かず打ち切り {timeouts}")
+print(f'初回 {rows[0]["space_to_candidate_ms"]:.1f} ms、第一候補正解 {sum(r["ok"] for r in rows)}/40')
 times = sorted(r["space_to_candidate_ms"] for r in rows[12:])
 # session_eval.py が使う中央値は偶数件のとき中央 2 件の大きい方。
 print(f"Space 13〜40 問目: 中央値 {times[len(times)//2]:.1f} ms、"

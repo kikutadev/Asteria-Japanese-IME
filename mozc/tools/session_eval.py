@@ -206,9 +206,11 @@ def main():
                 waited += 1
             space_to_candidate_ms = (time.monotonic() - space_sent) * 1000
             shown_us = time.perf_counter_ns() // 1000
+            timed_out = callback_ms(text) is not None
             top1 = preedit(text)
             rows.append(dict(index=it["index"], input=it["input"], context_text=it.get("context_text", ""),
-                             top1=top1, expected=it["expected_output"], ok=top1 in it["expected_output"],
+                             top1=top1, expected=it["expected_output"], ok=not timed_out and top1 in it["expected_output"],
+                             timed_out=timed_out,
                              refreshes_after_space=waited, space_to_candidate_ms=round(space_to_candidate_ms, 1),
                              ms=round((time.monotonic() - started) * 1000, 1), space_us=space_us,
                              shown_us=shown_us, start_us=start_us,
@@ -232,7 +234,9 @@ def main():
             attach_timeline(rows, timeline)
     Path(args.out).write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     scored = [r for r in rows if not r.get("skipped")]
-    times = sorted(r["space_to_candidate_ms"] for r in scored)
+    times = sorted(r["space_to_candidate_ms"] for r in scored if not r["timed_out"])
+    if len(times) != len(scored):
+        print(f"Space 後に候補が届かず打ち切り {len(scored) - len(times)} 件（時間の集計から除外）", file=sys.stderr)
     p95 = times[max(0, -(-len(times) * 95 // 100) - 1)] if times else 0
     print(f"{args.data}: {sum(r['ok'] for r in scored)}/{len(scored)} (skipped {len(rows) - len(scored)}) "
           f"Space→候補 中央値 {times[len(times) // 2] if times else 0:.0f}ms p95 {p95:.0f}ms 最大 {times[-1] if times else 0:.0f}ms")
