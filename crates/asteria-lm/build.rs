@@ -42,6 +42,17 @@ fn main() {
             },
         );
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64")
+    {
+        // macOS 配布用: Metal Toolchain で default.metallib を作る。
+        println!("cargo:rerun-if-env-changed=ASTERIA_PRECOMPILE_METAL");
+        let precompile = std::env::var("ASTERIA_PRECOMPILE_METAL").as_deref() == Ok("1");
+        config.define(
+            "GGML_METAL_EMBED_LIBRARY",
+            if precompile { "OFF" } else { "ON" },
+        );
+    }
     let dst = config
         .profile("Release")
         .define("BUILD_SHARED_LIBS", "OFF")

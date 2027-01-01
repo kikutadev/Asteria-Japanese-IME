@@ -97,12 +97,16 @@ python training/genmai/convert.py target/genmai-310M target/kotori/genmai-310M-q
 bash training/llm/make.sh "$(command -v llama-quantize)"
 python training/lexicon/stage_package.py --out "$data"
 python mozc/tools/stage_ut_lexicon.py --mozc-src "$src" --out "$data"
-cargo build --release --locked -p asteria-engine-ffi -p asteria-dictc
-(cd "$src" && bazelisk build //mac:mozc_macos //converter:converter_main //server:mozc_server --config release_build --define=asteria_short_lexicon=false --define=asteria_name_lexicon=true --jobs=4)
-bash mozc/tools/stage_macos.sh "$src" "$src"/bazel-out/*/bin/mac/mozc_macos.zip target/macos
+bash mozc/tools/build_macos_metal.sh "$src" target/macos
 python mozc/tools/test_macos_data.py target/macos/Asteria.app "$src"
 ```
 
+アプリ用には Xcode の Metal Toolchain が必要（`xcrun metal -v` で確認）。
+Rust と Mozc の両方を事前コンパイル用にビルドし、変換サーバーのバンドルに
+`default.metallib` と、生成された場合は `ggml-tensor.metallib` を同梱する。
+CLI の単独実行では同じファイルを実行ファイルの隣に置く。
+`mozc/tools/eval_macos.sh` は一時ディレクトリでこの配置を作る。
+出力先に既存の
 全ユーザー向けの [macOS パッケージの作成・検査と削除](macos-package.md) にはこの出力を使う。
 
 複数のビルドがある場合は今回の `mozc_macos.zip` を一つ指定する。出力先に既存の

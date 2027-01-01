@@ -39,6 +39,7 @@ def main():
     ap.add_argument("--ai-state", default="llm",
                     help="起動後に待つ AI の状態(kotori_ai_status の state、カンマ区切り。既定 llm。"
                          "AI を切る評価は off、CPU は zenz,llm。any で確かめない)")
+    ap.add_argument("--cold", action="store_true", help="準備用の打鍵と待機を省き、起動直後に入力する")
     ap.add_argument("--warm", type=float, default=15)
     ap.add_argument("--n", type=int, default=0)
     ap.add_argument("--config", action="append", default=[],
@@ -83,7 +84,15 @@ def main():
         threading.Thread(target=lambda: [lines.put(l.decode("utf-8", "replace").rstrip()) for l in p.stdout] +
                          [lines.put(None)], daemon=True).start()
 
+        # 同じ読みの繰り返しも区別する。コマンド本文や文脈は記録しない。
+        requests = None
+        request_id = 0
+
         def send(command):
+            nonlocal request_id
+            request_id += 1
+            if requests is not None:
+                sent_at = time.monotonic()
             p.stdin.write((command + "\nSHOW_OUTPUT\n").encode("utf-8"))
             p.stdin.flush()
             out, tail = [], False
@@ -104,7 +113,17 @@ def main():
                     raise RuntimeError("session handler exited: " + report[0] + "\n" + "\n".join(out[-20:]))
                 out.append(line)
                 if tail and line.strip() == "}":
-                    return "\n".join(out)
+                    result = "\n".join(out)
+                    if requests is not None:
+                        received_at = time.monotonic()
+                        kind = command.split("\t", 1)[0]
+                        if command.split("\t", 2)[1:2] == ["Space"]:
+                            kind = "SPACE"
+                        requests.append(dict(id=request_id, kind=kind,
+                                             sent_us=round((sent_at - started) * 1e6),
+                                             received_us=round((received_at - started) * 1e6),
+                                             delay_ms=callback_ms(result)))
+                    return result
                 tail |= line.startswith("removed_candidate_words_for_debug {")
 
         def callback_ms(text):
@@ -121,13 +140,16 @@ def main():
             # 設定画面の項目をこのセッションだけ変える(品質の比較など)。モデルの読み込みより前に送る。
             name, value = item.split("=", 1)
             send("SET_CONFIG\t" + name + "\t" + value)
-        send("SEND_KEY\tON\nSEND_KEYS\tai")
-        time.sleep(args.warm)
-        send("SEND_KEY\tESC")
-        if args.ai_state != "any":
-            state = eval_ai.wait_ai(Path(profile) / "session", lambda: (send("SEND_KEYS\tai"), send("SEND_KEY\tESC")),
-                                    allow=tuple(args.ai_state.split(",")))
-            print(f"AI: {state}", file=sys.stderr)
+        if args.cold:
+            send("SEND_KEY\tON")
+        else:
+            send("SEND_KEY\tON\nSEND_KEYS\tai")
+            time.sleep(args.warm)
+            send("SEND_KEY\tESC")
+            if args.ai_state != "any":
+                state = eval_ai.wait_ai(Path(profile) / "session", lambda: (send("SEND_KEYS\tai"), send("SEND_KEY\tESC")),
+                                        allow=tuple(args.ai_state.split(",")))
+                print(f"AI: {state}", file=sys.stderr)
         for it in items:
             # 打ち間違いの問は、打ったキーをそのまま送る(かなから組み立て直すと間違いが消えるため)。
             romaji = it.get("romaji") or to_romaji(it["input"])
@@ -136,6 +158,7 @@ def main():
                 continue
             if args.idle:
                 time.sleep(args.idle)
+            requests = [] if args.timeline else None
             started = time.monotonic()
             start_us = time.perf_counter_ns() // 1000
             key_ms = []
@@ -206,13 +229,18 @@ def main():
                 waited += 1
             space_to_candidate_ms = (time.monotonic() - space_sent) * 1000
             shown_us = time.perf_counter_ns() // 1000
+            timed_out = callback_ms(text) is not None
             top1 = preedit(text)
             rows.append(dict(index=it["index"], input=it["input"], context_text=it.get("context_text", ""),
-                             top1=top1, expected=it["expected_output"], ok=top1 in it["expected_output"],
+                             top1=top1, expected=it["expected_output"], ok=not timed_out and top1 in it["expected_output"],
+                             timed_out=timed_out,
                              refreshes_after_space=waited, space_to_candidate_ms=round(space_to_candidate_ms, 1),
                              ms=round((time.monotonic() - started) * 1000, 1), space_us=space_us,
                              shown_us=shown_us, start_us=start_us,
                              key_max_ms=round(max(key_ms), 1) if key_ms else None))
+            if requests is not None:
+                rows[-1].update(generation=len(rows), requests=requests)
+                requests = None
             if live is not None:
                 rows[-1].update(live=live["text"], live_ok=live["text"] in it["expected_output"],
                                 live_ms=live["ms"], live_same_as_space=live["text"] == top1)
@@ -232,10 +260,14 @@ def main():
             attach_timeline(rows, timeline)
     Path(args.out).write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     scored = [r for r in rows if not r.get("skipped")]
-    times = sorted(r["space_to_candidate_ms"] for r in scored)
+    times = sorted(r["space_to_candidate_ms"] for r in scored if not r["timed_out"])
+    if len(times) != len(scored):
+        print(f"Space 後に候補が届かず打ち切り {len(scored) - len(times)} 件（時間の集計から除外）", file=sys.stderr)
     p95 = times[max(0, -(-len(times) * 95 // 100) - 1)] if times else 0
+    latency = (f"中央値 {times[len(times) // 2]:.0f}ms p95 {p95:.0f}ms 最大 {times[-1]:.0f}ms"
+               if times else "計測完了なし")
     print(f"{args.data}: {sum(r['ok'] for r in scored)}/{len(scored)} (skipped {len(rows) - len(scored)}) "
-          f"Space→候補 中央値 {times[len(times) // 2] if times else 0:.0f}ms p95 {p95:.0f}ms 最大 {times[-1] if times else 0:.0f}ms")
+          f"Space→候補 {latency}")
     keys = sorted(r["key_max_ms"] for r in scored if r.get("key_max_ms") is not None)
     if keys:
         print(f"打鍵の応答(問ごとの最大): 中央値 {keys[len(keys) // 2]:.0f}ms 最大 {keys[-1]:.0f}ms")
