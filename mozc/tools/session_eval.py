@@ -84,7 +84,15 @@ def main():
         threading.Thread(target=lambda: [lines.put(l.decode("utf-8", "replace").rstrip()) for l in p.stdout] +
                          [lines.put(None)], daemon=True).start()
 
+        # 同じ読みの繰り返しも区別する。コマンド本文や文脈は記録しない。
+        requests = None
+        request_id = 0
+
         def send(command):
+            nonlocal request_id
+            request_id += 1
+            if requests is not None:
+                sent_at = time.monotonic()
             p.stdin.write((command + "\nSHOW_OUTPUT\n").encode("utf-8"))
             p.stdin.flush()
             out, tail = [], False
@@ -105,7 +113,17 @@ def main():
                     raise RuntimeError("session handler exited: " + report[0] + "\n" + "\n".join(out[-20:]))
                 out.append(line)
                 if tail and line.strip() == "}":
-                    return "\n".join(out)
+                    result = "\n".join(out)
+                    if requests is not None:
+                        received_at = time.monotonic()
+                        kind = command.split("\t", 1)[0]
+                        if command.split("\t", 2)[1:2] == ["Space"]:
+                            kind = "SPACE"
+                        requests.append(dict(id=request_id, kind=kind,
+                                             sent_us=round((sent_at - started) * 1e6),
+                                             received_us=round((received_at - started) * 1e6),
+                                             delay_ms=callback_ms(result)))
+                    return result
                 tail |= line.startswith("removed_candidate_words_for_debug {")
 
         def callback_ms(text):
@@ -140,6 +158,7 @@ def main():
                 continue
             if args.idle:
                 time.sleep(args.idle)
+            requests = [] if args.timeline else None
             started = time.monotonic()
             start_us = time.perf_counter_ns() // 1000
             key_ms = []
@@ -219,6 +238,9 @@ def main():
                              ms=round((time.monotonic() - started) * 1000, 1), space_us=space_us,
                              shown_us=shown_us, start_us=start_us,
                              key_max_ms=round(max(key_ms), 1) if key_ms else None))
+            if requests is not None:
+                rows[-1].update(generation=len(rows), requests=requests)
+                requests = None
             if live is not None:
                 rows[-1].update(live=live["text"], live_ok=live["text"] in it["expected_output"],
                                 live_ms=live["ms"], live_same_as_space=live["text"] == top1)
