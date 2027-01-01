@@ -44193,6 +44193,247 @@ index b8bb5c8a5..da4811557 100755
 -rm -Rf "/Applications/Mozc"
 +rm -Rf "/Applications/Asteria"
  /usr/bin/true
+diff --git a/src/mac/mozc_imk_input_controller.h b/src/mac/mozc_imk_input_controller.h
+index b3000a314..05087613d 100644
+--- a/src/mac/mozc_imk_input_controller.h
++++ b/src/mac/mozc_imk_input_controller.h
+@@ -53,6 +53,8 @@
+  */
+ @interface MozcImkInputController : IMKInputController <ControllerCallback> {
+  @private
++  NSTimer *refreshTimer_;
++  NSUInteger refreshGeneration_;
+   /** Instance variables are all strong references. */
+ 
+   /** |composedString_| stores the current preedit text */
+diff --git a/src/mac/mozc_imk_input_controller.mm b/src/mac/mozc_imk_input_controller.mm
+index af627f8aa..50a062576 100644
+--- a/src/mac/mozc_imk_input_controller.mm
++++ b/src/mac/mozc_imk_input_controller.mm
+@@ -190,6 +190,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+   return mozcClient_.get();
+ }
+ - (void)setMozcClient:(std::unique_ptr<mozc::client::ClientInterface>)newMozcClient {
++  [self cancelRefresh];
+   mozcClient_ = std::move(newMozcClient);
+ }
+ - (mozc::renderer::RendererInterface *)renderer {
+@@ -253,6 +254,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ }
+ 
+ - (void)dealloc {
++  [refreshTimer_ invalidate];
+   keyCodeMap_ = nil;
+   originalString_ = nil;
+   composedString_ = nil;
+@@ -280,6 +282,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ // https://developer.apple.com/documentation/inputmethodkit/imkstatesetting?language=objc
+ 
+ - (void)activateServer:(id)sender {
++  [self cancelRefresh];
+   if (imkClientForTest_) {
+     return;
+   }
+@@ -305,6 +308,10 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ }
+ 
+ - (void)deactivateServer:(id)sender {
++  [self cancelRefresh];
++  [NSObject cancelPreviousPerformRequestsWithTarget:self
++                                          selector:@selector(delayedUpdateCandidates)
++                                            object:nil];
+   if (imkClientForTest_) {
+     return;
+   }
+@@ -391,6 +398,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ 
+ // Mode changes to direct and clean up the status.
+ - (void)switchModeToDirect:(id)sender {
++  [self cancelRefresh];
+   mode_ = mozc::commands::DIRECT;
+   DLOG(INFO) << "Mode switch: HIRAGANA, KATAKANA, etc. -> DIRECT";
+   KeyEvent keyEvent;
+@@ -411,6 +419,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+     return;
+   }
+ 
++  [self cancelRefresh];
+   if (new_mode == mozc::commands::DIRECT) {
+     // Turn off the IME and commit the composing text.
+     DLOG(INFO) << "Mode switch: HIRAGANA, KATAKANA, etc. -> DIRECT";
+@@ -482,6 +491,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ }
+ 
+ - (void)invokeReconvert:(const SessionCommand *)command client:(id)sender {
++  [self cancelRefresh];
+   if (!CanSelectedRange(clientBundle_)) {
+     return;
+   }
+@@ -519,6 +529,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ }
+ 
+ - (void)invokeUndo:(id)sender {
++  [self cancelRefresh];
+   if (!CanSelectedRange(clientBundle_)) {
+     return;
+   }
+@@ -541,6 +552,36 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+   }
+ }
+ 
++// Asteria: 入力や接続先が変わったら、再取得中の応答も破棄する。
++- (void)cancelRefresh {
++  ++refreshGeneration_;
++  [refreshTimer_ invalidate];
++  refreshTimer_ = nil;
++}
++
++- (void)scheduleRefresh:(uint32_t)delay session:(uint64_t)sessionId client:(id)sender {
++  [self cancelRefresh];
++  const NSUInteger generation = refreshGeneration_;
++  __weak MozcImkInputController *weakController = self;
++  NSTimer *timer = [NSTimer timerWithTimeInterval:MAX(delay, 1u) / 1000.0
++      repeats:NO block:^(NSTimer *fired) {
++        MozcImkInputController *controller = weakController;
++        if (!controller || controller->refreshTimer_ != fired) return;
++        controller->refreshTimer_ = nil;
++        if (!sender || [controller client] != sender) return;
++        SessionCommand command;
++        command.set_type(SessionCommand::KOTORI_REFRESH_SUGGESTION);
++        Output response;
++        if (controller->mozcClient_->SendCommand(command, &response) &&
++            generation == controller->refreshGeneration_ && response.id() == sessionId &&
++            [controller client] == sender) {
++          [controller processOutput:&response client:sender];
++        }
++      }];
++  refreshTimer_ = timer;
++  [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
++}
++
+ - (void)processOutput:(const mozc::commands::Output *)output client:(id)sender {
+   if (output == nullptr) {
+     return;
+@@ -549,6 +590,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+     return;
+   }
+ 
++  const NSUInteger generation = refreshGeneration_;
+   DLOG(INFO) << output->Utf8DebugString();
+   if (output->has_url()) {
+     NSString *url = [NSString stringWithUTF8String:output->url().c_str()];
+@@ -621,7 +663,11 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+   // Handle callbacks.
+   if (output->has_callback() && output->callback().has_session_command()) {
+     const SessionCommand &callback_command = output->callback().session_command();
+-    if (callback_command.type() == SessionCommand::CONVERT_REVERSE) {
++    if (callback_command.type() == SessionCommand::KOTORI_REFRESH_SUGGESTION) {
++      if (generation == refreshGeneration_) {
++        [self scheduleRefresh:output->callback().delay_millisec() session:output->id() client:sender];
++      }
++    } else if (callback_command.type() == SessionCommand::CONVERT_REVERSE) {
+       [self invokeReconvert:&callback_command client:sender];
+     } else if (callback_command.type() == SessionCommand::UNDO) {
+       [self invokeUndo:sender];
+@@ -688,6 +734,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ }
+ 
+ - (void)commitComposition:(id)sender {
++  [self cancelRefresh];
+   if ([composedString_ length] == 0) {
+     DLOG(INFO) << "Nothing is committed.";
+     return;
+@@ -936,6 +983,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+       CanSurroundingText(clientBundle_)) {
+     [self fillSurroundingContext:&context client:sender];
+   }
++  [self cancelRefresh];
+   if (!mozcClient_->SendKeyWithContext(keyEvent, context, &output)) {
+     return NO;
+   }
+@@ -946,6 +994,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ 
+ #pragma mark ControllerCallback
+ - (void)sendCommand:(const SessionCommand &)command {
++  [self cancelRefresh];
+   Output output;
+   if (!mozcClient_->SendCommand(command, &output)) {
+     return;
+@@ -955,6 +1004,7 @@ bool CanSurroundingText(absl::string_view bundle_id) {
+ }
+ 
+ - (void)outputResult:(const mozc::commands::Output &)output {
++  [self cancelRefresh];
+   if (!output.has_result()) {
+     return;
+   }
+diff --git a/src/mac/mozc_imk_input_controller_test.mm b/src/mac/mozc_imk_input_controller_test.mm
+index d4f4780c6..cbbd90c1d 100644
+--- a/src/mac/mozc_imk_input_controller_test.mm
++++ b/src/mac/mozc_imk_input_controller_test.mm
+@@ -382,6 +382,62 @@ BOOL SendKeyEvent(unsigned short keyCode, MozcImkInputController *controller, Mo
+   return [controller handleEvent:kanaKeyEvent client:client];
+ }
+ 
++commands::Output RefreshOutput() {
++  commands::Output output;
++  output.set_consumed(true);
++  output.mutable_callback()->set_delay_millisec(15);
++  output.mutable_callback()->mutable_session_command()->set_type(
++      commands::SessionCommand::KOTORI_REFRESH_SUGGESTION);
++  return output;
++}
++
++TEST_F(MozcImkInputControllerTest, RefreshOnlyOnRequest) {
++  const auto output = RefreshOutput();
++  EXPECT_CALL(*mock_mozc_client_, SendCommandWithContext(_, _, _)).Times(0);
++  [controller_ processOutput:&output client:mock_client_];
++  [controller_ processOutput:&output client:mock_client_];
++  EXPECT_CALL(*mock_mozc_client_, SendCommandWithContext(
++      Type(commands::SessionCommand::KOTORI_REFRESH_SUGGESTION), _, NotNull()))
++      .WillOnce(DoAll(SetArgPointee<2>(output), Return(true)))
++      .WillOnce(Return(false));
++  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.15]];
++}
++
++TEST_F(MozcImkInputControllerTest, EscapeCancelsRefresh) {
++  controller_.mode = commands::HIRAGANA;
++  const auto output = RefreshOutput();
++  EXPECT_CALL(*mock_mozc_client_, SendCommandWithContext(_, _, _)).Times(0);
++  EXPECT_CALL(*mock_mozc_client_, SendKeyWithContext(_, _, _)).WillOnce(Return(true));
++  [controller_ processOutput:&output client:mock_client_];
++  SendKeyEvent(kVK_Escape, controller_, mock_client_);
++  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
++}
++
++TEST_F(MozcImkInputControllerTest, IgnoreDifferentSession) {
++  auto output = RefreshOutput();
++  output.set_id(1);
++  auto stale = RefreshOutput();
++  stale.set_id(2);
++  stale.mutable_result()->set_type(commands::Result::STRING);
++  stale.mutable_result()->set_value("stale");
++  EXPECT_CALL(*mock_mozc_client_, SendCommandWithContext(_, _, _))
++      .WillOnce(DoAll(SetArgPointee<2>(stale), Return(true)));
++  [controller_ processOutput:&output client:mock_client_];
++  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
++  EXPECT_EQ([mock_client_ getCounter:"insertText:replacementRange:"], 0);
++}
++
++TEST_F(MozcImkInputControllerTest, CancelRefresh) {
++  const auto output = RefreshOutput();
++  EXPECT_CALL(*mock_mozc_client_, SendCommandWithContext(_, _, _)).Times(0);
++  [controller_ processOutput:&output client:mock_client_];
++  [controller_ deactivateServer:mock_client_];
++  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
++  [controller_ processOutput:&output client:mock_client_];
++  [controller_ commitComposition:mock_client_];
++  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
++}
++
+ TEST_F(MozcImkInputControllerTest, UpdateComposedString) {
+   // If preedit is nullptr, it still calls setMarkedText, with an empty string.
+   NSMutableAttributedString *expected = [[NSMutableAttributedString alloc] initWithString:@""];
 diff --git a/src/mac/tweak_installer_files.py b/src/mac/tweak_installer_files.py
 index 02c97752c..5d049b4b8 100644
 --- a/src/mac/tweak_installer_files.py
